@@ -2,8 +2,28 @@
 (function(){
 'use strict';
 
-function thermalFeed(paper,animate=true){const host=paper.parentElement;host.classList.add('thermal-feed');paper.classList.add('thermal-paper');host.classList.remove('thermal-running');if(!animate)return;void host.offsetWidth;host.classList.add('thermal-running');paper.addEventListener('animationend',function end(e){if(e.animationName==='thermal-feed-in'){host.classList.remove('thermal-running');paper.removeEventListener('animationend',end)} });}
-const thermalStyle=document.createElement('style');thermalStyle.textContent=".thermal-feed{position:relative;perspective:650px;isolation:isolate;overflow:hidden;display:flex;justify-content:center;align-items:flex-start}.thermal-feed>.thermal-paper{transform-origin:50% 0;backface-visibility:hidden;animation:none!important}.thermal-feed.thermal-running>.thermal-paper{animation:thermal-feed-in 1.8s cubic-bezier(.22,.65,.35,1) both!important}.thermal-feed.thermal-running:after{content:\"\";position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,#0005,transparent 12%,transparent 78%,#0002 94%,#fff2);animation:thermal-shade 1.8s ease-out both;z-index:2}.thermal-printer{position:relative;z-index:3;width:min(100%,340px);height:24px;margin:0 auto;background:linear-gradient(#45484b,#24272a);border:2px solid #101214;border-radius:5px 5px 2px 2px;box-shadow:0 3px 5px #0006}.thermal-printer:after{content:\"\";position:absolute;left:6%;right:6%;bottom:4px;height:6px;background:#090a0b;border-radius:2px;box-shadow:0 1px #777}.ticket-preview.thermal-feed{padding-top:0;margin-top:0}@keyframes thermal-feed-in{0%{clip-path:inset(0 0 100% 0);transform:rotateX(-32deg) scaleY(.76);filter:brightness(.75)}30%{clip-path:inset(0 0 68% 0);transform:rotateX(-22deg) scaleY(.87);filter:brightness(.91)}75%{clip-path:inset(0 0 14% 0);transform:rotateX(-10deg) scaleY(.97);filter:brightness(.98)}100%{clip-path:inset(0);transform:none;filter:none}}@keyframes thermal-shade{0%,100%{opacity:0}25%,70%{opacity:.65}}@media(prefers-reduced-motion:reduce){.thermal-feed.thermal-running>.thermal-paper,.thermal-feed.thermal-running:after{animation:none!important}}@media print{.thermal-printer{display:none!important}}";document.head.append(thermalStyle);
+const thermalRuns=new WeakMap();
+function thermalFeed(paper,animate=true,source=paper){
+ const host=paper.parentElement;thermalRuns.get(host)?.();host.classList.add('thermal-feed');paper.classList.add('thermal-paper');
+ if(!animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ const w=paper.getBoundingClientRect().width||Math.min(host.clientWidth,320), sw=source.naturalWidth||source.width,sh=source.naturalHeight||source.height;
+ if(!w||!sw||!sh)return;
+ const h=w*sh/sw,dpr=Math.min(devicePixelRatio||1,2),view=document.createElement('canvas');view.className='thermal-curve';view.width=Math.ceil(w*dpr);view.height=Math.ceil(h*dpr);view.style.width=w+'px';view.style.height='0px';view.setAttribute('aria-hidden','true');
+ const ctx=view.getContext('2d');if(!ctx)return;ctx.scale(dpr,dpr);host.append(view);paper.classList.add('thermal-hidden');
+ let frame=0,start=null,ended=false;const cleanup=()=>{cancelAnimationFrame(frame);view.remove();paper.classList.remove('thermal-hidden');thermalRuns.delete(host)};thermalRuns.set(host,cleanup);
+ const radius=Math.min(95,w*.29),curl=Math.min(h*.38,radius*1.22),duration=Math.max(1600,Math.min(4200,h*5));
+ function tick(now){if(!host.isConnected){cleanup();return}if(start===null)start=now;const t=Math.min(1,(now-start)/duration),len=h*t;let y=0;
+ ctx.clearRect(0,0,w,h);
+ for(let s=0;s<len;s+=1.5){const ds=Math.min(1.5,len-s),a=Math.max(0,(s-(len-curl))/curl)*1.12,dy=ds*Math.cos(a),depth=radius*(1-Math.cos(a)),scale=1/(1+depth/500),ww=w*scale,x=(w-ww)/2;
+ ctx.drawImage(source,0,s/h*sh,sw,ds/h*sh,x,y,ww,dy+.55);
+ ctx.fillStyle='rgba(0,0,0,'+(Math.sin(a)*.24)+')';if(a>0){ctx.globalCompositeOperation='source-atop';ctx.fillRect(x,y,ww,dy+.55);ctx.globalCompositeOperation='source-over'}y+=dy;
+ }
+ view.style.height=h+'px';view.style.clipPath='inset(0 0 '+Math.max(0,h-y-1)+'px 0)';view.style.marginBottom=-Math.max(0,h-y)+'px';
+ if(t<1)frame=requestAnimationFrame(tick);else{ended=true;view.style.cursor='pointer';view.title='点击查看平整票面';view.onclick=cleanup;paper.classList.add('thermal-hidden');}
+ }
+ frame=requestAnimationFrame(tick);
+}
+const thermalStyle=document.createElement('style');thermalStyle.textContent='.thermal-feed{position:relative;display:flex;justify-content:center;align-items:flex-start;overflow:hidden;isolation:isolate}.thermal-feed>.thermal-paper{animation:none!important;transform:none!important}.thermal-feed>.thermal-hidden{position:absolute!important;visibility:hidden!important;pointer-events:none!important}.thermal-curve{display:block;flex:none;max-width:100%;margin:0 auto;filter:drop-shadow(0 4px 3px #0004)}.thermal-printer{position:relative;z-index:3;width:min(100%,340px);height:24px;margin:0 auto;background:linear-gradient(#45484b,#24272a);border:2px solid #101214;border-radius:5px 5px 2px 2px}.thermal-printer:after{content:"";position:absolute;left:6%;right:6%;bottom:4px;height:6px;background:#090a0b;border-radius:2px}.ticket-preview.thermal-feed{padding-top:0;margin-top:0}@media print{.thermal-printer,.thermal-curve{display:none!important}.thermal-feed>.thermal-hidden{position:static!important;visibility:visible!important}}';document.head.append(thermalStyle);
 const DOT={'0':'01110 10001 10011 10101 11001 10001 01110','1':'00100 01100 00100 00100 00100 00100 01110','2':'01110 10001 00001 00010 00100 01000 11111','3':'11110 00001 00001 01110 00001 00001 11110','4':'00010 00110 01010 10010 11111 00010 00010','5':'11111 10000 11110 00001 00001 10001 01110','6':'00110 01000 10000 11110 10001 10001 01110','7':'11111 00001 00010 00100 01000 01000 01000','8':'01110 10001 10001 01110 10001 10001 01110','9':'01110 10001 10001 01111 00001 00010 01100','+':'00000 00100 00100 11111 00100 00100 00000','|':'00100 00100 00100 00100 00100 00100 00100'};
 const SIZES={80:{mm:80,height:120},58:{mm:58,height:87}}, W=600,H=900,PER=5;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -96,14 +116,14 @@ async function updatePaper(animate=true){
  q('paperPrev').disabled=idx===0;q('paperNext').disabled=idx===groups.length-1;
  msg('正在生成图片…');
  const c=await getCanvas(idx);if(!valid())return;
- const img=q('paperImg');img.src=c.toDataURL('image/png');img.alt='第 '+(idx+1)+' 张模拟票，非真实彩票，不可兑奖';img.classList.remove('still');img.style.animation='none';void img.offsetWidth;img.style.animation='';if(!animate)img.classList.add('still');thermalFeed(img,animate);
+ const img=q('paperImg');img.src=c.toDataURL('image/png');img.alt='第 '+(idx+1)+' 张模拟票，非真实彩票，不可兑奖';img.classList.remove('still');img.style.animation='none';void img.offsetWidth;img.style.animation='';if(!animate)img.classList.add('still');thermalFeed(img,animate,c);
  const blob=await blobOf(c);if(!valid())return;
  const name=fileName(idx,groups.length),file=typeof File==='function'?new File([blob],name,{type:'image/png'}):null;
  prepared={blob,name,file,sid,idx,chosen};
  q('paperSave').disabled=false;if(q('paperShare'))q('paperShare').disabled=false;msg(saveHint());
 }
 function currentPaper(){return prepared&&prepared.sid===session&&prepared.idx===current&&prepared.chosen===size?prepared:null}
-function longPressHint(text){msg(text);const img=dialog?.querySelector('#paperImg');img?.scrollIntoView({block:'center',behavior:'smooth'})}
+function longPressHint(text){msg(text);const img=dialog?.querySelector('#paperImg');if(img)thermalRuns.get(img.parentElement)?.();img?.scrollIntoView({block:'center',behavior:'smooth'})}
 function shareImage(save=false){
  const p=currentPaper();if(!p)return;
  if(!canShareFile(p.file)){longPressHint(save?'请长按上方票面，选择“保存图片”或“存储图像”。':'当前浏览器不支持直接分享照片，请长按票面，选择“发送给朋友”或先保存图片后分享。');return}
