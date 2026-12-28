@@ -48,3 +48,6 @@ html{font-size:16px}body{font-family:Pixel,monospace;font-size:16px;font-synthes
 
 /* V1.9.3: simple photo actions and optional multi-ticket navigation. */
 .paper-nav{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.paper-nav[hidden]{display:none!important}.paper-actions{margin-top:10px}.paper-preview{-webkit-touch-callout:default;user-select:auto;touch-action:auto}.paper-actions button:disabled{opacity:.55;cursor:wait}
+
+/* V1.9.4: optional tactile feedback, only on capable mobile browsers. */
+.shake-feedback{display:flex;justify-content:center;align-items:center;gap:6px 10px;flex-wrap:wrap}.shake-feedback .show-meta{margin:8px 0}.haptic-toggle{min-height:32px;padding:4px 8px;font-size:12px;color:#fff7db;background:#96304a;border:1px solid #f09a9f;box-shadow:none}.haptic-toggle[aria-pressed="true"]{color:#172233;background:#ffe4a5;border-color:#fff0c4}.haptic-toggle[hidden]{display:none!important}

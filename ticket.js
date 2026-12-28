@@ -1,4 +1,4 @@
-/* LuckyTicket V1.9.3: PNG photo output and mobile sharing, no real ticket identifiers. */
+/* LuckyTicket V1.9.4: PNG photo output and mobile sharing, no real ticket identifiers. */
 (function(){
 'use strict';
 const DOT={'0':'01110 10001 10011 10101 11001 10001 01110','1':'00100 01100 00100 00100 00100 00100 01110','2':'01110 10001 00001 00010 00100 01000 11111','3':'11110 00001 00001 01110 00001 00001 11110','4':'00010 00110 01010 10010 11111 00010 00010','5':'11111 10000 11110 00001 00001 10001 01110','6':'00110 01000 10000 11110 10001 10001 01110','7':'11111 00001 00010 00100 01000 01000 01000','8':'01110 10001 10001 01110 10001 10001 01110','9':'01110 10001 10001 01111 00001 00010 01100','+':'00000 00100 00100 11111 00100 00100 00000','|':'00100 00100 00100 00100 00100 00100 00100'};
@@ -32,7 +32,28 @@ const isMobile=()=>/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)|
 const inWeChat=()=>/MicroMessenger/i.test(navigator.userAgent);
 const isAppleMobile=()=>/iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
 function canShareFile(f){try{return !!f&&typeof navigator.share==='function'&&typeof navigator.canShare==='function'&&navigator.canShare({files:[f]})}catch{return false}}
-function clearTimers(){timers.forEach(clearTimeout);timers=[]}
+// The vibration follows the visual machine; it never changes the simulated result.
+const hapticSupported=()=>isMobile()&&typeof navigator.vibrate==='function';
+const reducedMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
+const SHAKE_VIBRATION=[32,88,32,88,32,88,32,88,32,88,32,88,32];
+let vibrationEnabled=true,vibrationActive=false;
+try{vibrationEnabled=localStorage.getItem('lt-vibration')!=='off'}catch{}
+function stopVibration(){
+ if(!vibrationActive)return;
+ vibrationActive=false;try{navigator.vibrate(0)}catch{}
+}
+function vibrate(pattern){
+ if(!hapticSupported()||!vibrationEnabled||document.hidden||reducedMotion()||stage!=='shake')return;
+ try{if(navigator.vibrate(pattern))vibrationActive=true}catch{}
+}
+function syncVibrationButton(button){
+ if(!button)return;
+ button.textContent='振动反馈 '+(vibrationEnabled?'开':'关');
+ button.setAttribute('aria-pressed',String(vibrationEnabled));
+}
+function clearTimers(){timers.forEach(clearTimeout);timers=[];stopVibration()}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopVibration()});
+window.addEventListener('pagehide',stopVibration);
 function dialogEl(){return dialog}
 function close(){session++;prepared=null;clearTimers();dialog?.remove();dialog=null;document.body.style.overflow='';prevFocus?.focus();if(onClose)onClose()}
 function makeModal(){dialog=document.createElement('div');dialog.className='modal';dialog.innerHTML='<section class="show-panel" role="dialog" aria-modal="true" aria-labelledby="showTitle" tabindex="-1"><div class="show-head"><h2 id="showTitle">模拟摇号</h2><button class="close-modal" aria-label="关闭">×</button></div><div id="showContent"></div></section>';document.body.append(dialog);dialog.querySelector('.close-modal').onclick=close;dialog.addEventListener('click',e=>{if(e.target===dialog)close()});dialog.querySelector('.show-panel').focus();document.body.style.overflow='hidden'}
@@ -40,10 +61,19 @@ function keyboard(e){if(!dialog)return;if(e.key==='Escape'){e.preventDefault();c
 document.addEventListener('keydown',keyboard);
 const content=()=>dialog.querySelector('#showContent');
 function show({game,lines,time,instant=false,closed}){if(dialog)close();if(!lines.length)return;selectedGame=game;selectedLines=lines.map(n=>n.map(z=>z.slice()));groups=pages(selectedLines);stamp=time||new Date().toLocaleString('zh-CN',{hour12:false});current=0;onClose=closed||null;generated={};prepared=null;prevFocus=document.activeElement;session++;makeModal();if(instant){showPaper();return}stage='shake';const first=selectedLines[0].flatMap((a,i)=>a.map(n=>({n:fmt(n,game),color:game.zones[i]?.color||'red'})));
-content().innerHTML='<p class="show-meta">'+esc(game.name)+' · 演示第1注（共'+selectedLines.length+'注）</p><div class="glass">'+Array.from({length:18},(_,i)=>'<span class="orb jump '+(i%4===0?'blue':'')+'" style="left:'+(36+Math.random()*26)+'%;top:'+(30+Math.random()*32)+'%;animation-duration:'+(.4+Math.random()*.55).toFixed(2)+'s;animation-delay:'+(-Math.random()).toFixed(2)+'s"></span>').join('')+'</div><div class="neck"></div><div class="machine-base"></div><div class="tray" aria-live="polite"></div><p class="show-meta" id="shakeStatus">号码已生成，动画仅作展示</p><button class="sub wide" id="skipShake">跳过动画</button><button class="primary wide" id="toPaper" hidden>生成票据</button>';
-const tray=content().querySelector('.tray'),skip=content().querySelector('#skipShake'),print=content().querySelector('#toPaper');const add=b=>{const x=document.createElement('span');x.className='orb '+b.color;x.textContent=b.n;tray.append(x)};
-function done(force=false){clearTimers();if(force){tray.innerHTML='';first.forEach(add)}stage='done';content().querySelector('.glass').classList.add('done');content().querySelector('#shakeStatus').textContent='摇号完成';skip.hidden=true;print.hidden=false;print.focus()}
-skip.onclick=()=>done(true);print.onclick=showPaper;first.forEach((b,i)=>timers.push(setTimeout(()=>{if(!dialog)return;add(b);if(i===first.length-1)done()},900+i*400)));if(matchMedia('(prefers-reduced-motion:reduce)').matches)done(true)}
+content().innerHTML='<p class="show-meta">'+esc(game.name)+' · 演示第1注（共'+selectedLines.length+'注）</p><div class="glass">'+Array.from({length:18},(_,i)=>'<span class="orb jump '+(i%4===0?'blue':'')+'" style="left:'+(36+Math.random()*26)+'%;top:'+(30+Math.random()*32)+'%;animation-duration:'+(.4+Math.random()*.55).toFixed(2)+'s;animation-delay:'+(-Math.random()).toFixed(2)+'s"></span>').join('')+'</div><div class="neck"></div><div class="machine-base"></div><div class="tray" aria-live="polite"></div><div class="shake-feedback"><p class="show-meta" id="shakeStatus">号码已生成，动画仅作展示</p>'+(hapticSupported()&&!reducedMotion()?'<button class="haptic-toggle" id="hapticToggle" type="button" aria-pressed="true">振动反馈 开</button>':'')+'</div><button class="sub wide" id="skipShake">跳过动画</button><button class="primary wide" id="toPaper" hidden>生成票据</button>';
+const tray=content().querySelector('.tray'),skip=content().querySelector('#skipShake'),print=content().querySelector('#toPaper'),haptic=content().querySelector('#hapticToggle');
+if(haptic){syncVibrationButton(haptic);haptic.onclick=()=>{vibrationEnabled=!vibrationEnabled;try{localStorage.setItem('lt-vibration',vibrationEnabled?'on':'off')}catch{}syncVibrationButton(haptic);if(!vibrationEnabled)stopVibration();else vibrate(25)}}
+const add=b=>{const x=document.createElement('span');x.className='orb '+b.color;x.textContent=b.n;tray.append(x)};
+function done(force=false){clearTimers();if(force){tray.innerHTML='';first.forEach(add)}stage='done';content().querySelector('.glass').classList.add('done');content().querySelector('#shakeStatus').textContent='摇号完成';if(haptic)haptic.hidden=true;skip.hidden=true;print.hidden=false;print.focus()}
+skip.onclick=()=>done(true);print.onclick=showPaper;
+if(reducedMotion()){done(true);return}
+vibrate(SHAKE_VIBRATION);
+const sid=session;
+first.forEach((b,i)=>timers.push(setTimeout(()=>{
+ if(!dialog||sid!==session||stage!=='shake')return;
+ add(b);if(i===first.length-1)done();else vibrate(28);
+},900+i*400)))}
 async function getCanvas(i){
  const chosen=size,key=chosen+'-'+i,sid=session,g=selectedGame,rows=groups[i],n=groups.length,t=stamp;
  if(generated[key])return generated[key];
