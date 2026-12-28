@@ -1,4 +1,4 @@
-/* LuckyTicket V1.9.4: PNG photo output and mobile sharing, no real ticket identifiers. */
+/* LuckyTicket V1.9.5: PNG photo output and mobile sharing, no real ticket identifiers. */
 (function(){
 'use strict';
 const DOT={'0':'01110 10001 10011 10101 11001 10001 01110','1':'00100 01100 00100 00100 00100 00100 01110','2':'01110 10001 00001 00010 00100 01000 11111','3':'11110 00001 00001 01110 00001 00001 11110','4':'00010 00110 01010 10010 11111 00010 00010','5':'11111 10000 11110 00001 00001 10001 01110','6':'00110 01000 10000 11110 10001 10001 01110','7':'11111 00001 00010 00100 01000 01000 01000','8':'01110 10001 10001 01110 10001 10001 01110','9':'01110 10001 10001 01111 00001 00010 01100','+':'00000 00100 00100 11111 00100 00100 00000','|':'00100 00100 00100 00100 00100 00100 00100'};
@@ -12,14 +12,14 @@ function numbers(c,s,x,y,width){const units=[...s].reduce((n,ch)=>n+(ch===' '?3:
 function text(c,s,x,y,px,align='center',color='#111'){c.fillStyle=color;c.font=px+'px Pixel, monospace';c.textAlign=align;c.textBaseline='alphabetic';c.fillText(s,x,y)}
 function dash(c,y){c.fillStyle='#555';for(let x=29;x<W-28;x+=15)c.fillRect(x,y,9,2)}
 function ticketShape(c){c.beginPath();c.moveTo(0,10);for(let x=0;x<W;x+=16){c.lineTo(x+8,0);c.lineTo(Math.min(x+16,W),10)}c.lineTo(W,H-10);for(let x=W;x>0;x-=16){c.lineTo(Math.max(x-8,0),H);c.lineTo(Math.max(x-16,0),H-10)}c.closePath()}
-function draw(c,{game,lines,page,total,time}){c.clearRect(0,0,W,H);c.save();ticketShape(c);c.fillStyle='#fffef9';c.fill();c.strokeStyle='#93918b';c.lineWidth=1.4;c.stroke();c.clip();
+function draw(c,{game,lines,page,total,time,wish}){c.clearRect(0,0,W,H);c.save();ticketShape(c);c.fillStyle='#fffef9';c.fill();c.strokeStyle='#93918b';c.lineWidth=1.4;c.stroke();c.clip();
 text(c,'幸运一票',W/2,61,35);text(c,'模拟票 / 非真实彩票 / 不可兑奖',W/2,105,23);
 dash(c,129);text(c,game.name,W/2,173,39);text(c,'模拟号码纸条',30,215,24,'left');text(c,'第 '+(page+1)+'/'+total+' 张 · '+lines.length+' 注',W-30,215,24,'right');
 text(c,'模拟生成时间 '+time,30,249,21,'left');dash(c,265);
 lines.forEach((n,i)=>{const y=305+i*85;text(c,'ABCDE'[i],33,y+34,26,'left');c.fillStyle='#171717';numbers(c,tokens(game,n),83,y,489)});
-dash(c,735);text(c,'愿你好运常伴，惊喜不期而遇！',W/2,779,25);text(c,'SIMULATION · NOT VALID FOR REDEMPTION',W/2,813,16);
+dash(c,735);text(c,wish||window.LuckyWish?.current()||'愿你好运常伴，惊喜不期而遇！',W/2,779,25);text(c,'SIMULATION · NOT VALID FOR REDEMPTION',W/2,813,16);
 text(c,'非售票凭证 · 无兑奖效力',W/2,849,23);c.restore()}
-function renderCanvas(g,rows,index,n,time,size){const spec=SIZES[size],canvas=document.createElement('canvas');canvas.width=Math.round(spec.mm/25.4*300);canvas.height=Math.round(spec.height/25.4*300);const c=canvas.getContext('2d');c.scale(canvas.width/W,canvas.height/H);draw(c,{game:g,lines:rows,page:index,total:n,time});return canvas}
+function renderCanvas(g,rows,index,n,time,size,wish){const spec=SIZES[size],canvas=document.createElement('canvas');canvas.width=Math.round(spec.mm/25.4*300);canvas.height=Math.round(spec.height/25.4*300);const c=canvas.getContext('2d');c.scale(canvas.width/W,canvas.height/H);draw(c,{game:g,lines:rows,page:index,total:n,time,wish});return canvas}
 const fileName=(i,n)=>'幸运一票-模拟票-'+String(i+1).padStart(2,'0')+'-'+n+'.png';
 const rawBlob=c=>new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(Error('无法生成PNG')),'image/png'));
 async function blobOf(c){const raw=new Uint8Array(await (await rawBlob(c)).arrayBuffer()),out=[raw.slice(0,8)];let inserted=false;for(let i=8;i+12<=raw.length;){const dv=new DataView(raw.buffer,raw.byteOffset+i),len=dv.getUint32(0),type=String.fromCharCode(...raw.slice(i+4,i+8));const end=i+12+len;if(end>raw.length)throw Error('PNG 数据无效');if(type!=='pHYs')out.push(raw.slice(i,end));if(type==='IHDR'&&!inserted){const b=new Uint8Array(21),v=new DataView(b.buffer);v.setUint32(0,9);b.set([112,72,89,115],4);v.setUint32(8,11811);v.setUint32(12,11811);b[16]=1;v.setUint32(17,crc32(b.slice(4,17)));out.push(b);inserted=true}i=end}return new Blob(out,{type:'image/png'})}
@@ -60,7 +60,8 @@ function makeModal(){dialog=document.createElement('div');dialog.className='moda
 function keyboard(e){if(!dialog)return;if(e.key==='Escape'){e.preventDefault();close()}if(e.key==='Tab'){const f=[...dialog.querySelectorAll('button:not(:disabled),select,[tabindex="0"]')];if(f.length&&(e.shiftKey&&document.activeElement===f[0]||!e.shiftKey&&document.activeElement===f.at(-1))){e.preventDefault();(e.shiftKey?f.at(-1):f[0]).focus()}}}
 document.addEventListener('keydown',keyboard);
 const content=()=>dialog.querySelector('#showContent');
-function show({game,lines,time,instant=false,closed}){if(dialog)close();if(!lines.length)return;selectedGame=game;selectedLines=lines.map(n=>n.map(z=>z.slice()));groups=pages(selectedLines);stamp=time||new Date().toLocaleString('zh-CN',{hour12:false});current=0;onClose=closed||null;generated={};prepared=null;prevFocus=document.activeElement;session++;makeModal();if(instant){showPaper();return}stage='shake';const first=selectedLines[0].flatMap((a,i)=>a.map(n=>({n:fmt(n,game),color:game.zones[i]?.color||'red'})));
+let ticketWish="";
+function show({game,lines,time,instant=false,closed}){if(dialog)close();if(!lines.length)return;ticketWish=window.LuckyWish?.current()||"";selectedGame=game;selectedLines=lines.map(n=>n.map(z=>z.slice()));groups=pages(selectedLines);stamp=time||new Date().toLocaleString('zh-CN',{hour12:false});current=0;onClose=closed||null;generated={};prepared=null;prevFocus=document.activeElement;session++;makeModal();if(instant){showPaper();return}stage='shake';const first=selectedLines[0].flatMap((a,i)=>a.map(n=>({n:fmt(n,game),color:game.zones[i]?.color||'red'})));
 content().innerHTML='<p class="show-meta">'+esc(game.name)+' · 演示第1注（共'+selectedLines.length+'注）</p><div class="glass">'+Array.from({length:18},(_,i)=>'<span class="orb jump '+(i%4===0?'blue':'')+'" style="left:'+(36+Math.random()*26)+'%;top:'+(30+Math.random()*32)+'%;animation-duration:'+(.4+Math.random()*.55).toFixed(2)+'s;animation-delay:'+(-Math.random()).toFixed(2)+'s"></span>').join('')+'</div><div class="neck"></div><div class="machine-base"></div><div class="tray" aria-live="polite"></div><div class="shake-feedback"><p class="show-meta" id="shakeStatus">号码已生成，动画仅作展示</p>'+(hapticSupported()&&!reducedMotion()?'<button class="haptic-toggle" id="hapticToggle" type="button" aria-pressed="true">振动反馈 开</button>':'')+'</div><button class="sub wide" id="skipShake">跳过动画</button><button class="primary wide" id="toPaper" hidden>生成票据</button>';
 const tray=content().querySelector('.tray'),skip=content().querySelector('#skipShake'),print=content().querySelector('#toPaper'),haptic=content().querySelector('#hapticToggle');
 if(haptic){syncVibrationButton(haptic);haptic.onclick=()=>{vibrationEnabled=!vibrationEnabled;try{localStorage.setItem('lt-vibration',vibrationEnabled?'on':'off')}catch{}syncVibrationButton(haptic);if(!vibrationEnabled)stopVibration();else vibrate(25)}}
@@ -75,10 +76,10 @@ first.forEach((b,i)=>timers.push(setTimeout(()=>{
  add(b);if(i===first.length-1)done();else vibrate(28);
 },900+i*400)))}
 async function getCanvas(i){
- const chosen=size,key=chosen+'-'+i,sid=session,g=selectedGame,rows=groups[i],n=groups.length,t=stamp;
+ const chosen=size,key=chosen+'-'+i,sid=session,g=selectedGame,rows=groups[i],n=groups.length,t=stamp,wish=ticketWish;
  if(generated[key])return generated[key];
  await document.fonts.load('24px Pixel','幸运一票模拟票非真实彩票不可兑奖');
- const canvas=renderCanvas(g,rows,i,n,t,chosen);
+ const canvas=renderCanvas(g,rows,i,n,t,chosen,wish);
  if(sid===session)generated[key]=canvas;
  return canvas;
 }
