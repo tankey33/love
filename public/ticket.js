@@ -24,6 +24,12 @@ function thermalFeed(paper,animate=true,source=paper){
  frame=requestAnimationFrame(tick);
 }
 const thermalStyle=document.createElement('style');thermalStyle.textContent='.thermal-feed{position:relative;display:flex;justify-content:center;align-items:flex-start;overflow:hidden;isolation:isolate}.thermal-feed>.thermal-paper{animation:none!important;transform:none!important}.thermal-feed>.thermal-hidden{position:absolute!important;visibility:hidden!important;pointer-events:none!important}.thermal-curve{display:block;flex:none;max-width:100%;margin:0 auto;filter:drop-shadow(0 4px 3px #0004)}.thermal-printer{position:relative;z-index:3;width:min(100%,340px);height:24px;margin:0 auto;background:linear-gradient(#45484b,#24272a);border:2px solid #101214;border-radius:5px 5px 2px 2px}.thermal-printer:after{content:"";position:absolute;left:6%;right:6%;bottom:4px;height:6px;background:#090a0b;border-radius:2px}.ticket-preview.thermal-feed{padding-top:0;margin-top:0;overflow:auto}@media print{.thermal-printer,.thermal-curve{display:none!important}.thermal-feed>.thermal-hidden{position:static!important;visibility:visible!important}}';document.head.append(thermalStyle);
+ const CRC=Array.from({length:256},(_,i)=>{for(let j=0;j<8;j++)i=i&1?0xedb88320^(i>>>1):i>>>1;return i>>>0});
+function crc32(a){let v=0xffffffff;for(const x of a)v=CRC[(v^x)&255]^(v>>>8);return (v^0xffffffff)>>>0}
+const rawBlob=c=>new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(Error('无法生成PNG')),'image/png'));
+async function blobOf(c){const raw=new Uint8Array(await (await rawBlob(c)).arrayBuffer()),out=[raw.slice(0,8)];let inserted=false;for(let i=8;i+12<=raw.length;){const dv=new DataView(raw.buffer,raw.byteOffset+i),len=dv.getUint32(0),type=String.fromCharCode(...raw.slice(i+4,i+8));const end=i+12+len;if(end>raw.length)throw Error('PNG 数据无效');if(type!=='pHYs')out.push(raw.slice(i,end));if(type==='IHDR'&&!inserted){const b=new Uint8Array(21),v=new DataView(b.buffer);v.setUint32(0,9);b.set([112,72,89,115],4);v.setUint32(8,11811);v.setUint32(12,11811);b[16]=1;v.setUint32(17,crc32(b.slice(4,17)));out.push(b);inserted=true}i=end}return new Blob(out,{type:'image/png'})}
+
+
  let imageData='',snapshot=null,prepared=null,session=0;
  const isMobile=()=>/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||matchMedia('(pointer:coarse)').matches;
  const inWeChat=()=>/MicroMessenger/i.test(navigator.userAgent);
@@ -34,7 +40,7 @@ const thermalStyle=document.createElement('style');thermalStyle.textContent='.th
  const fmtDate=()=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
  function draw(){
   const {rows,quotes,wish,state,time}=snapshot,w=624,margin=42;
-  const h=365+rows.length*174+132;canvas.width=w;canvas.height=h;
+  const h=365+rows.length*174+132;canvas.width=Math.round(80/25.4*300);canvas.height=Math.round(h/w*canvas.width);ctx.scale(canvas.width/w,canvas.height/h);
   ctx.fillStyle='#fffdf5';ctx.beginPath();ctx.moveTo(0,12);for(let x=0;x<w;x+=16){ctx.lineTo(x+8,0);ctx.lineTo(x+16,12)}ctx.lineTo(w,h-12);for(let x=w;x>0;x-=16){ctx.lineTo(x-8,h);ctx.lineTo(x-16,h-12)}ctx.closePath();ctx.fill();
   ctx.fillStyle='#181721';ctx.textBaseline='top';const line=(str,x,y,size=25,align='left')=>{ctx.font=size+'px Pixel, monospace';ctx.textAlign=align;ctx.fillText(str,x,y,w-margin*2)};
   const dash=y=>{ctx.strokeStyle='#5a5553';ctx.setLineDash([8,7]);ctx.beginPath();ctx.moveTo(margin,y);ctx.lineTo(w-margin,y);ctx.stroke();ctx.setLineDash([])};
@@ -64,7 +70,7 @@ const thermalStyle=document.createElement('style');thermalStyle.textContent='.th
    if(document.fonts?.ready)await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,1200))]);
    if(!dialog.open||sid!==session)return;
    draw();paper.width=canvas.width;paper.height=canvas.height;paper.src=imageData;paper.alt='研究小票，非交易凭证';thermalFeed(paper,true,canvas);
-   const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('图片生成失败')),'image/png'));
+   const blob=await blobOf(canvas);
    if(!dialog.open||sid!==session)return;
    const name='大A研选机台-研究小票.png',file=typeof File==='function'?new File([blob],name,{type:'image/png'}):null;
    prepared={blob,name,file,sid};enable(true);msg(isMobile()?'长按票面也可保存到相册。':'保存为高清 PNG 图片。');
