@@ -28,7 +28,7 @@ async function universe(db){
  }catch(e){return {records:SEED,storage:'snapshot',asOf:'2026-12-25'}}
 }
 const scopes={stocks:'m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048',etf:'b:MK0021,b:MK0022,b:MK0023,b:MK0024,b:MK0827'};
-async function sync(db,scope,page){
+async function syncEastmoney(db,scope,page){
  if(!scopes[scope]||!Number.isInteger(page)||page<1||page>100)return {error:'Invalid scope or page'};
  if(!await seed(db))return {error:'数据库未就绪'};
  const qs=new URLSearchParams({pn:String(page),pz:'100',po:'0',fid:'f12',np:'1',fltt:'2',invt:'2',fs:scopes[scope],fields:'f12,f13,f14,f2,f3,f100,f124'});
@@ -44,6 +44,23 @@ async function sync(db,scope,page){
  await db.prepare("INSERT OR REPLACE INTO market_meta(key,value) VALUES('last_sync',?)").bind(getTime()).run();
  universeCache=null;
  return {total:Number(data.total)||raw.length,received:raw.length,records}
+}
+async function sync(db,scope,page){
+ if(!scopes[scope]||!Number.isInteger(page)||page<1||page>100)return {error:'Invalid scope or page'};
+ if(!await seed(db))return {error:'数据库未就绪'};
+ // Stable database pagination prevents mixing incompatible provider page sizes.
+ const type=scope==='stocks'?'stock':'etf';
+ const total=(await db.prepare("SELECT COUNT(*) AS n FROM securities WHERE type=? AND status!='retired'").bind(type).first()).n;
+ const {results:list}=await db.prepare("SELECT code,name,exchange,industry FROM securities WHERE type=? AND status!='retired' ORDER BY code LIMIT 100 OFFSET ?").bind(type,(page-1)*100).all();
+ if(!list.length)return {total,received:0,records:[]};
+ const symbols=list.map(c=>c.exchange.toLowerCase()+c.code);
+ const out={};for(let i=0;i<symbols.length;i+=50)Object.assign(out,await quotes(symbols.slice(i,i+50)));
+ const records=list.filter(c=>out[c.code]?.time&&positive(out[c.code].price)).map(c=>{const q=out[c.code];return [c.code,c.name,c.exchange,type,c.industry,q.price,q.change,q.time,getTime(),q.source]});
+ if(!records.length)throw Error('腾讯及东方财富均未返回有效行情');
+ await db.prepare(`UPDATE securities SET price=json_extract(j.value,'$[5]'),change_pct=json_extract(j.value,'$[6]'),quote_time=json_extract(j.value,'$[7]'),updated_at=json_extract(j.value,'$[8]'),quote_source=json_extract(j.value,'$[9]') FROM json_each(?) AS j WHERE securities.code=json_extract(j.value,'$[0]') AND (quote_time IS NULL OR quote_time<=json_extract(j.value,'$[7]'))`).bind(JSON.stringify(records)).run();
+ await db.prepare("INSERT OR REPLACE INTO market_meta(key,value) VALUES('last_sync',?)").bind(getTime()).run();
+ universeCache=null;
+ return {total,received:list.length,records,quoted:records.length,mode:'database-quote-refresh'};
 }
 async function quotes(symbols){
  const out={},allowed=new Set(symbols);
@@ -86,12 +103,12 @@ async function scheduledSync(db){
  if(!c||c.day!==day)c={day,scope:'stocks',page:1,seen:0,total:null};
  const save=async(k,v)=>db.prepare("INSERT OR REPLACE INTO market_meta(key,value) VALUES(?,?)").bind(k,v).run();
  try{
- for(let i=0;i<10;i++){
+ for(let i=0;i<5;i++){
  const b=await sync(db,c.scope,c.page);if(b.error||!b.received)throw Error(b.error||'Empty page');
  if(c.total!==null&&c.total!==b.total)throw Error('List changed during scan');
  c.total=b.total;c.seen+=b.received;
  if(c.seen>=c.total){
- if(c.scope==='etf'){await save('last_full_sync',getTime());c={day,scope:'stocks',page:1,seen:0,total:null};await save(key,JSON.stringify(c));break}
+ if(c.scope==='etf'){await save('last_full_scan',getTime());c={day,scope:'stocks',page:1,seen:0,total:null};await save(key,JSON.stringify(c));break}
  c={day,scope:'etf',page:1,seen:0,total:null};
  }else{c.page++;if(c.page>100)throw Error('Page limit')}
  await save(key,JSON.stringify(c));
@@ -102,7 +119,7 @@ async function scheduledSync(db){
 export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env.DB))},async fetch(request,env={}){
  const url=new URL(request.url);if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405});
  if(url.pathname==='/api/universe')return respond(await universe(env.DB));
- if(url.pathname==='/api/sync'){try{const result=await sync(env.DB,url.searchParams.get('scope'),Number(url.searchParams.get('page')));return respond(result,result.error?503:200)}catch(e){return respond({error:'行情源暂不可用'},503)}}
+ if(url.pathname==='/api/sync'){try{const result=await sync(env.DB,url.searchParams.get('scope'),Number(url.searchParams.get('page')));return respond(result,result.error?503:200)}catch(e){return respond({error:'行情源暂不可用',detail:String(e.message).slice(0,180)},503)}}
  if(url.pathname==='/api/quotes'){const symbols=(url.searchParams.get('symbols')||SYMBOLS.join(',')).split(',').filter(symbolOk).slice(0,60);const out=await quotes(symbols);return respond({quotes:out},Object.keys(out).length?200:503)}
  if(url.pathname==='/api/risk'){const symbol=url.searchParams.get('symbol')||'';if(!symbolOk(symbol))return respond({error:'Invalid symbol'},400);const out=await risk(symbol);return respond(out,out.v?200:503)}
  if(url.pathname==='/api/kline'){const out=await kline(url.searchParams.get('symbol')||'',url.searchParams.get('period'));return respond(out,out.rows?.length?200:503)}
