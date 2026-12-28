@@ -94,6 +94,21 @@ async function risk(symbol){
  const score=(v,cap)=>Math.round(Math.min(100,Math.max(0,v/cap*100)));
  return {axes:['年化波动','最大回撤','均线偏离','下跌频率','日内振幅','单日跳变'],v:[score(vol,.8),score(dd,.5),score(gap,.3),score(down,1),score(range,.12),score(jump,.25)],source:b.source,asOf:r.at(-1).time,why:'近60根日K计算的市场风险关注指标；固定阈值归一化，非基本面评级，不复权数据可能受除权影响。'};
 }
+async function cachedRisk(symbol,db){
+ const key='risk:v1:'+symbol;
+ let cached=null;
+ try{if(db){const row=await db.prepare("SELECT value FROM market_meta WHERE key=?").bind(key).first();cached=JSON.parse(row?.value||'null');if(!cached?.data?.v||cached.data.v.length!==6)cached=null}}catch{}
+ if(cached&&Date.now()-cached.at<6*3600000)return cached.data;
+ try{
+ const data=await risk(symbol);
+ if(data.v?.length===6&&data.v.every(Number.isFinite)){
+ if(cached&&cached.data.asOf>data.asOf)return {...cached.data,why:cached.data.why+'；保留最近有效数据。'};
+ try{if(db)await db.prepare("INSERT OR REPLACE INTO market_meta(key,value) VALUES(?,?)").bind(key,JSON.stringify({at:Date.now(),data})).run()}catch{}
+ return data;
+ }
+ }catch{}
+ return cached?{...cached.data,why:cached.data.why+'；数据源暂不可用，显示最近有效数据。'}:{error:'风险数据暂不可用'};
+}
 async function scheduledSync(db){
  if(!await seed(db))throw Error('DB unavailable');
  const now=getTime(),day=now.slice(0,10),hm=now.slice(11,16),weekday=new Date(day+'T12:00:00+08:00').getUTCDay();
@@ -121,7 +136,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env.D
  if(url.pathname==='/api/universe')return respond(await universe(env.DB));
  if(url.pathname==='/api/sync'){try{const result=await sync(env.DB,url.searchParams.get('scope'),Number(url.searchParams.get('page')));return respond(result,result.error?503:200)}catch(e){return respond({error:'行情源暂不可用',detail:String(e.message).slice(0,180)},503)}}
  if(url.pathname==='/api/quotes'){const symbols=(url.searchParams.get('symbols')||SYMBOLS.join(',')).split(',').filter(symbolOk).slice(0,60);const out=await quotes(symbols);return respond({quotes:out},Object.keys(out).length?200:503)}
- if(url.pathname==='/api/risk'){const symbol=url.searchParams.get('symbol')||'';if(!symbolOk(symbol))return respond({error:'Invalid symbol'},400);const out=await risk(symbol);return respond(out,out.v?200:503)}
+ if(url.pathname==='/api/risk'){const symbol=url.searchParams.get('symbol')||'';if(!symbolOk(symbol))return respond({error:'Invalid symbol'},400);const out=await cachedRisk(symbol,env.DB);return respond(out,out.v?200:503)}
  if(url.pathname==='/api/kline'){const out=await kline(url.searchParams.get('symbol')||'',url.searchParams.get('period'));return respond(out,out.rows?.length?200:503)}
  return env.ASSETS?env.ASSETS.fetch(request):new Response('Not found',{status:404});
 }};
