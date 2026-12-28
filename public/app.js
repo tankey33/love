@@ -22,7 +22,7 @@
  function companyCard(c){
   const risk=D.profile(c),fortune=E.fortuneLabel(c,state.fortune,E.dailyKey(),state),tags=[...c.logic.map(t=>D.lines[t]),...c.style.map(t=>D.styles[t])];
   const change=quotes[c.code]?.change,changeHTML=Number.isFinite(change)?'<span class="change '+(change>0?'up':change<0?'down':'flat')+'">'+(change>0?'+':'')+change.toFixed(2)+'%</span>':'';
-  const riskHTML=risk?'<div class="radar-frame"><div class="radar-head"><h4>六维风险关注</h4><span>向外 = 优先核查</span></div><canvas class="radar" role="img" aria-label="'+esc(risk.axes.map((a,i)=>a+' '+labels[risk.v[i]]).join('；'))+'" width="680" height="478"></canvas><div class="radar-key"><span>1 常规</span><span>3 重点</span><span>5 优先</span></div></div><details class="risk-details"><summary>风险关注依据</summary><p>'+esc(risk.why)+'</p><small>定性模板，非实测风险。</small></details>':'';
+  const riskHTML='<div class="market-radar" data-risk="'+esc(c.exchange.toLowerCase()+c.code)+'"></div>';
   return '<article class="stock-card" data-stock="'+esc(c.code)+'"><div class="card-top"><div><span class="code">'+esc(c.exchange)+' '+esc(c.code)+' · '+(c.type==='etf'?'ETF':'个股')+'</span><h3>'+esc(c.name)+'</h3></div>'+(c.industry&&c.industry!=='行业待核验'?'<span class="sector-tag">'+esc(c.industry)+'</span>':'')+'</div>'+(quotes[c.code]?'<div class="quote-block"><strong>'+esc(price(c))+'</strong>'+changeHTML+'<span>'+esc(quoteText(c))+'</span></div>':'')+'<p class="desc">'+esc(c.desc)+'</p>'+(tags.length?'<div class="tags">'+tags.filter(Boolean).map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+'</div>':'')+riskHTML+'<div class="study"><strong>研究看点</strong><p>'+esc(c.study)+'</p></div>'+(fortune?'<div class="fortune-tag">✧ '+esc(fortune)+'</div>':'')+'<button class="button trend-action" data-chart="'+esc(c.code)+'">查看股价走势 · 年 / 月 / 日 / 时</button><div class="stock-actions"><a class="button source" href="'+esc(c.source)+'" target="_blank" rel="noopener noreferrer">查看公开资料</a><button class="button secondary copy" data-copy="'+esc(c.code)+'">复制代码</button></div></article>';
  }
  function drawRadar(canvas,values,axes){
@@ -42,7 +42,21 @@
    ctx.font='12px Pixel, monospace';ctx.fillStyle=values[i]===5?'#f4a3af':values[i]===3?'#e7cd8b':'#96c8b1';ctx.fillText(labels[values[i]]+' '+values[i],lx,ly+15);
   });
  }
- function drawAll(){document.querySelectorAll('.stock-card').forEach(card=>{const company=D.companies.find(c=>c.code===card.dataset.stock);const risk=company&&D.profile(company),canvas=card.querySelector('canvas');if(risk&&canvas){try{if(!canvas.getContext('2d'))throw Error();drawRadar(canvas,risk.v,risk.axes)}catch{card.querySelector('.radar-frame')?.remove();card.querySelector('.risk-details')?.remove()}}})}
+ const riskCache=new Map(),riskPending=new Map();
+ function drawAll(){
+  document.querySelectorAll('[data-risk]').forEach(async host=>{
+   const symbol=host.dataset.risk;
+   if(host.dataset.loaded)return;host.dataset.loaded='1';
+   let p=riskCache.get(symbol);
+   if(!p){if(!riskPending.has(symbol))riskPending.set(symbol,fetch('/api/risk?symbol='+encodeURIComponent(symbol)).then(r=>r.ok?r.json():null).catch(()=>null).finally(()=>riskPending.delete(symbol)));p=await riskPending.get(symbol);if(p?.v?.length===6)riskCache.set(symbol,p)}
+   if(!host.isConnected)return;
+   if(!p||!Array.isArray(p.axes)||p.axes.length!==6||!Array.isArray(p.v)||p.v.length!==6||!p.v.every(v=>Number.isFinite(v)&&v>=0&&v<=100)){host.remove();return}
+   const pt=(i,r)=>[170+Math.sin(i*Math.PI/3)*r,120-Math.cos(i*Math.PI/3)*r],poly=rs=>rs.map((r,i)=>pt(i,r).join(',')).join(' ');
+   const rings=[.2,.4,.6,.8,1].map(r=>'<polygon points="'+poly(Array(6).fill(r*68))+'" fill="none" stroke="#55566b"/>').join('');
+   const axes=p.axes.map((label,i)=>{const [x,y]=pt(i,68),[lx,ly]=pt(i,94);return '<line x1="170" y1="120" x2="'+x+'" y2="'+y+'" stroke="#55566b"/><text x="'+lx+'" y="'+ly+'" text-anchor="middle" fill="#d5d2e5" font-size="11">'+esc(label)+'</text><text x="'+lx+'" y="'+(ly+14)+'" text-anchor="middle" fill="#f1a0ac" font-size="11">'+p.v[i]+'</text>'}).join('');
+   host.innerHTML='<div class="radar-frame"><div class="radar-head"><h4>六维行情风险</h4><span>0–100 · 越高越需关注</span></div><svg viewBox="0 0 340 240" width="100%" role="img" aria-label="六维行情风险雷达图">'+rings+axes+'<polygon points="'+poly(p.v.map(v=>v*.68))+'" fill="#ef93a2" fill-opacity=".25" stroke="#f1a0ac" stroke-width="2"/></svg><small>行情来源：'+esc(p.source)+' · '+esc(p.asOf)+'</small><details><summary>计算口径</summary><p>'+esc(p.why)+'</p></details></div>';
+  });
+ }
  function refreshWish(){wish=E.nextWish(wish);$('#wishText').textContent=wish}
  function renderResults(){
   results=E.generate(state,quotes);ready=true;const n=E.match(state,quotes).length;
