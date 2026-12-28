@@ -23,7 +23,7 @@ async function universe(db){
  if(universeCache&&Date.now()-universeCache.at<30000)return universeCache.data;
  try{
   const {results}=await db.prepare("SELECT code,name,exchange,list_date,status,type,industry,price,quote_time,quote_source,change_pct FROM securities ORDER BY code").all();
-  const data={records:results.map(r=>[r.code,r.name,r.exchange,r.list_date,r.status,r.type,r.industry,r.price,r.quote_time,r.quote_source,r.change_pct]),storage:'D1',asOf:'2026-12-25'};
+  const data={records:results.map(r=>[r.code,r.name,r.exchange,r.list_date,r.status,r.type,r.industry,r.price,r.quote_time,r.quote_source,r.change_pct]),storage:'D1',asOf:(await db.prepare("SELECT value FROM market_meta WHERE key='last_sync'").first())?.value||'2026-12-25'};
   universeCache={at:Date.now(),data};return data
  }catch(e){return {records:SEED,storage:'snapshot',asOf:'2026-12-25'}}
 }
@@ -41,6 +41,7 @@ async function sync(db,scope,page){
  if(records.length)await db.prepare(`INSERT INTO securities(code,name,exchange,type,industry,price,change_pct,quote_time,quote_source,status,updated_at)
  SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]'),json_extract(value,'$[6]'),json_extract(value,'$[7]'),'东方财富','confirmed',json_extract(value,'$[8]') FROM json_each(?) WHERE 1
  ON CONFLICT(code) DO UPDATE SET name=excluded.name,exchange=excluded.exchange,type=excluded.type,industry=coalesce(excluded.industry,securities.industry),price=coalesce(excluded.price,securities.price),change_pct=coalesce(excluded.change_pct,securities.change_pct),quote_time=coalesce(excluded.quote_time,securities.quote_time),quote_source=CASE WHEN excluded.price IS NOT NULL THEN excluded.quote_source ELSE securities.quote_source END,status='confirmed',updated_at=excluded.updated_at`).bind(JSON.stringify(records)).run();
+ await db.prepare("INSERT OR REPLACE INTO market_meta(key,value) VALUES('last_sync',?)").bind(getTime()).run();
  universeCache=null;
  return {total:Number(data.total)||raw.length,received:raw.length,records}
 }
@@ -66,11 +67,22 @@ async function kline(symbol,period){
  if(period!=='hour')try{const unit=period==='day'?'day':'month',r=await fetch('https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param='+encodeURIComponent(symbol+','+unit+',,,'+(period==='year'?600:120)+','),opts());if(r.ok){const d=(await r.json())?.data?.[symbol];let rows=normalize(d?.[unit]||[]);if(rows.length)return {rows:period==='year'?yearly(rows):rows,source:'腾讯财经',adjustment:'不复权',period}}}catch{}
  return {rows:[],error:'该周期行情暂不可用'}
 }
+async function risk(symbol){
+ const b=await kline(symbol,'day'),rows=b.rows||[];
+ if(rows.length<60)return {error:'历史数据不足'};
+ const r=rows.slice(-60),p=r.map(x=>x.close),returns=p.slice(1).map((x,i)=>Math.log(x/p[i])),mean=returns.reduce((a,b)=>a+b,0)/returns.length;
+ const vol=Math.sqrt(returns.reduce((a,b)=>a+(b-mean)**2,0)/returns.length)*Math.sqrt(252);
+ let peak=p[0],dd=0;for(const x of p){peak=Math.max(peak,x);dd=Math.max(dd,1-x/peak)}
+ const avg=a=>a.reduce((x,y)=>x+y,0)/a.length,ma=avg(p.slice(-20)),gap=Math.abs(p.at(-1)/ma-1),down=returns.filter(x=>x<0).length/returns.length,range=avg(r.map(x=>(x.high-x.low)/x.close)),jump=Math.max(...returns.map(Math.abs));
+ const score=(v,cap)=>Math.round(Math.min(100,Math.max(0,v/cap*100)));
+ return {axes:['年化波动','最大回撤','均线偏离','下跌频率','日内振幅','单日跳变'],v:[score(vol,.8),score(dd,.5),score(gap,.3),score(down,1),score(range,.12),score(jump,.25)],source:b.source,asOf:r.at(-1).time,why:'近60根日K计算的市场风险关注指标；固定阈值归一化，非基本面评级，不复权数据可能受除权影响。'};
+}
 export default {async fetch(request,env={}){
  const url=new URL(request.url);if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405});
  if(url.pathname==='/api/universe')return respond(await universe(env.DB));
  if(url.pathname==='/api/sync'){try{const result=await sync(env.DB,url.searchParams.get('scope'),Number(url.searchParams.get('page')));return respond(result,result.error?503:200)}catch(e){return respond({error:'行情源暂不可用'},503)}}
  if(url.pathname==='/api/quotes'){const symbols=(url.searchParams.get('symbols')||SYMBOLS.join(',')).split(',').filter(symbolOk).slice(0,60);const out=await quotes(symbols);return respond({quotes:out},Object.keys(out).length?200:503)}
+ if(url.pathname==='/api/risk'){const symbol=url.searchParams.get('symbol')||'';if(!symbolOk(symbol))return respond({error:'Invalid symbol'},400);const out=await risk(symbol);return respond(out,out.v?200:503)}
  if(url.pathname==='/api/kline'){const out=await kline(url.searchParams.get('symbol')||'',url.searchParams.get('period'));return respond(out,out.rows?.length?200:503)}
  return env.ASSETS?env.ASSETS.fetch(request):new Response('Not found',{status:404});
 }};
