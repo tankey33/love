@@ -57,6 +57,30 @@ function ticketsFor(game,q) {
   if(!Number.isFinite(q)||q<=0||q>1)throw new Error('概率需大于0且不超过100%');
   return Math.min(totalComb(game),Math.ceil(q*totalComb(game)));
 }
+// Browser entropy, independent per selection. Fallback keeps older browsers usable.
+const entropyWords = new Uint32Array(2);
+function entropy(){
+  try { if(typeof crypto!=='undefined' && crypto.getRandomValues){
+    crypto.getRandomValues(entropyWords);
+    return ((entropyWords[0]&0x1fffff)*4294967296+entropyWords[1])/9007199254740992;
+  }} catch {}
+  return Math.random();
+}
+// Weight preference, not a fixed list. All eligible numbers retain positive probability.
+function randomWeights(pool,counts,mode,rng){
+  if(mode!=='hot'&&mode!=='cold')return pool.map(()=>1);
+  if(!pool.length)return [];
+  const countsInPool=pool.map(n=>counts[n]);
+  const low=Math.min(...countsInPool),high=Math.max(...countsInPool);
+  if(low===high)return pool.map(()=>1);
+  // Independently redraw the strength and number-specific jitter for every new batch.
+  const strength=0.7+1.3*rng();
+  return countsInPool.map(value=>{
+    const relative=(value-low)/(high-low);
+    const preference=mode==='hot'?relative:1-relative;
+    return 1+strength*preference*(0.8+0.4*rng());
+  });
+}
 function sample(pool,weights,k,rng) {
   const p=pool.slice(),w=weights.slice(),out=[];
   while(out.length<k){
@@ -79,7 +103,7 @@ function unrank(pool,k,rank) {
   }
   return out;
 }
-function generate({zones,count=1,mode='random',draws=[],locks=[],bans=[],minRate=0,rng=Math.random}) {
+function generate({zones,count=1,mode='random',draws=[],locks=[],bans=[],minRate=0,rng=entropy}) {
   if(!Number.isInteger(count)||count<1||count>100)throw new Error('生成数量需为1–100');
   if(!['random','hot','cold','min'].includes(mode))throw new Error('未知模式');
   if(!Number.isFinite(minRate)||minRate<0||minRate>1)throw new Error('历史频率需为0–100%');
@@ -96,8 +120,7 @@ function generate({zones,count=1,mode='random',draws=[],locks=[],bans=[],minRate
       pool=pool.filter(n=>counts[n]/periods>=minRate);
     }
     if(pool.length<need)throw new Error(z.name+'可选号码不足，请放宽条件');
-    const max=Math.max(...Object.values(counts));
-    const weights=pool.map(n=>mode==='hot'?counts[n]+1:mode==='cold'?max-counts[n]+1:1);
+    const weights=randomWeights(pool,counts,mode,rng);
     return {locked,need,pool,weights,size:C(pool.length,need)};
   });
   const total=plans.reduce((n,p)=>n*p.size,1);
