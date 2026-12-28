@@ -8,9 +8,10 @@ window.StockLabEngine = (() => {
   logic:{name:'黄金发展主线',hint:'关注企业的业务发展方向',items:{all:'不限',...lines}},
   style:{name:'研究风格',hint:'经营特征标签，不是风险等级',items:{all:'不限',...styles}},
   price:{name:'价格区间（元）',hint:'按最近获取的成交价筛选',items:{all:'不限',low:'10元以下',mid:'10–20元',high:'20–50元',top:'50元以上',custom:'自定义'}},
+  quantity:{name:'生成数量',hint:'每次抽取的标的数量',items:{'1':'1只','3':'3只','5':'5只','10':'10只'}},
   fortune:{name:'玄学彩蛋',hint:'加权随机，不改匹配范围',items:{none:'不启用',tail:'吉利尾数',sum:'数字福签',daily:'今日锦鲤',custom:'自定义吉利号 / 词'}}
  };
- const defaults={luckyDigits:'6 8 9',luckyWords:'',market:'all',type:'all',price:'all',min:'',max:'',sector:'all',logic:'all',style:'all',fortune:'none'};
+ const defaults={quantity:'3',luckyDigits:'6 8 9',luckyWords:'',market:'all',type:'all',price:'all',min:'',max:'',sector:'all',logic:'all',style:'all',fortune:'none'};
  const blessings=[
   '愿你红盘不飘，绿盘不慌。',
   '愿好判断胜过好手气。',
@@ -42,15 +43,15 @@ window.StockLabEngine = (() => {
  function tokens(v){return [...new Set(String(v||'').trim().split(/[\s,，、;；]+/).filter(Boolean))].slice(0,12)}
  function sortKey(c,fortune,day,f=defaults){const digits=tokens(f.luckyDigits).filter(t=>/^\d{1,6}$/.test(t));const words=tokens(f.luckyWords);if(fortune==='custom')return digits.filter(t=>c.code.includes(t)).length+words.filter(t=>(c.name+' '+c.industry).toLowerCase().includes(t.toLowerCase())).length;if(fortune==='tail')return digits.some(t=>c.code.endsWith(t))?1:0;if(fortune==='sum')return 99-Math.abs([...c.code].reduce((s,n)=>s+Number(n),0)-24);if(fortune==='daily')return hash(day+':'+c.code);return 0}
  function generate(f,quotes={},rng=entropy,day=dailyKey()){
-  const pool=match(f,quotes);
-  if(f.fortune==='none')return shuffle(pool,rng).slice(0,3);
+  const pool=match(f,quotes),limit=Object.hasOwn(options.quantity.items,f.quantity)?Number(f.quantity):3;
+  if(f.fortune==='none')return shuffle(pool,rng).slice(0,limit);
   if(!pool.length)return [];
   const scores=pool.map(c=>sortKey(c,f.fortune,day,f)),lo=Math.min(...scores),hi=Math.max(...scores);
-  if(hi===lo)return shuffle(pool,rng).slice(0,3);
+  if(hi===lo)return shuffle(pool,rng).slice(0,limit);
   const strength=0.7+1.3*rng();
   const weights=scores.map(score=>1+strength*(score-lo)/(hi-lo)*(0.8+0.4*rng()));
   const out=[];
-  while(pool.length&&out.length<3){let u=rng()*weights.reduce((a,b)=>a+b,0),i=0;while(i<weights.length-1&&u>=weights[i])u-=weights[i++];out.push(pool.splice(i,1)[0]);weights.splice(i,1)}
+  while(pool.length&&out.length<limit){let u=rng()*weights.reduce((a,b)=>a+b,0),i=0;while(i<weights.length-1&&u>=weights[i])u-=weights[i++];out.push(pool.splice(i,1)[0]);weights.splice(i,1)}
   return out;
  }
  function nextWish(previous='',rng=entropy){const pool=blessings.filter(s=>s!==previous);return pool[Math.floor(rng()*pool.length)]}
