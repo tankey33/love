@@ -1,4 +1,4 @@
-/* LuckyTicket V1.9.0: simulated thermal-paper output, no real ticket identifiers. */
+/* LuckyTicket V1.9.3: PNG photo output and mobile sharing, no real ticket identifiers. */
 (function(){
 'use strict';
 const DOT={'0':'01110 10001 10011 10101 11001 10001 01110','1':'00100 01100 00100 00100 00100 00100 01110','2':'01110 10001 00001 00010 00100 01000 11111','3':'11110 00001 00001 01110 00001 00001 11110','4':'00010 00110 01010 10010 11111 00010 00010','5':'11111 10000 11110 00001 00001 10001 01110','6':'00110 01000 10000 11110 10001 10001 01110','7':'11111 00001 00010 00100 01000 01000 01000','8':'01110 10001 10001 01110 10001 10001 01110','9':'01110 10001 10001 01111 00001 00010 01100','+':'00000 00100 00100 11111 00100 00100 00000','|':'00100 00100 00100 00100 00100 00100 00100'};
@@ -27,26 +27,72 @@ async function blobOf(c){const raw=new Uint8Array(await (await rawBlob(c)).array
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
 const CRC=Array.from({length:256},(_,i)=>{for(let j=0;j<8;j++)i=i&1?0xedb88320^(i>>>1):i>>>1;return i>>>0});
 function crc32(a){let v=0xffffffff;for(const x of a)v=CRC[(v^x)&255]^(v>>>8);return (v^0xffffffff)>>>0}
-function zip(files){let off=0,central=[],local=[];const enc=new TextEncoder();for(const f of files){const name=enc.encode(f.name),a=f.bytes,crc=crc32(a),h=new Uint8Array(30+name.length),v=new DataView(h.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint32(14,crc,true);v.setUint32(18,a.length,true);v.setUint32(22,a.length,true);v.setUint16(26,name.length,true);h.set(name,30);const ch=new Uint8Array(46+name.length),d=new DataView(ch.buffer);d.setUint32(0,0x02014b50,true);d.setUint16(4,20,true);d.setUint16(6,20,true);d.setUint16(8,0x800,true);d.setUint32(16,crc,true);d.setUint32(20,a.length,true);d.setUint32(24,a.length,true);d.setUint16(28,name.length,true);d.setUint32(42,off,true);ch.set(name,46);local.push(h,a);central.push(ch);off+=h.length+a.length}
- const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,files.length,true);v.setUint16(10,files.length,true);v.setUint32(12,central.reduce((n,b)=>n+b.length,0),true);v.setUint32(16,off,true);return new Blob([...local,...central,end],{type:'application/zip'})}
-let dialog=null, session=0, timers=[], size=80, current=0, groups=[], selectedGame=null, selectedLines=[],stamp='',generated=[],onClose=null,prevFocus=null,stage='shake',printing=false;
+let dialog=null, session=0, timers=[], size=80, current=0, groups=[], selectedGame=null, selectedLines=[],stamp='',generated={},onClose=null,prevFocus=null,stage='shake',prepared=null;
+const isMobile=()=>/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||matchMedia('(pointer:coarse)').matches;
+const inWeChat=()=>/MicroMessenger/i.test(navigator.userAgent);
+const isAppleMobile=()=>/iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+function canShareFile(f){try{return !!f&&typeof navigator.share==='function'&&typeof navigator.canShare==='function'&&navigator.canShare({files:[f]})}catch{return false}}
 function clearTimers(){timers.forEach(clearTimeout);timers=[]}
 function dialogEl(){return dialog}
-function close(){session++;clearTimers();dialog?.remove();dialog=null;document.body.style.overflow='';prevFocus?.focus();if(onClose)onClose()}
+function close(){session++;prepared=null;clearTimers();dialog?.remove();dialog=null;document.body.style.overflow='';prevFocus?.focus();if(onClose)onClose()}
 function makeModal(){dialog=document.createElement('div');dialog.className='modal';dialog.innerHTML='<section class="show-panel" role="dialog" aria-modal="true" aria-labelledby="showTitle" tabindex="-1"><div class="show-head"><h2 id="showTitle">模拟摇号</h2><button class="close-modal" aria-label="关闭">×</button></div><div id="showContent"></div></section>';document.body.append(dialog);dialog.querySelector('.close-modal').onclick=close;dialog.addEventListener('click',e=>{if(e.target===dialog)close()});dialog.querySelector('.show-panel').focus();document.body.style.overflow='hidden'}
 function keyboard(e){if(!dialog)return;if(e.key==='Escape'){e.preventDefault();close()}if(e.key==='Tab'){const f=[...dialog.querySelectorAll('button:not(:disabled),select,[tabindex="0"]')];if(f.length&&(e.shiftKey&&document.activeElement===f[0]||!e.shiftKey&&document.activeElement===f.at(-1))){e.preventDefault();(e.shiftKey?f.at(-1):f[0]).focus()}}}
 document.addEventListener('keydown',keyboard);
 const content=()=>dialog.querySelector('#showContent');
-function show({game,lines,time,instant=false,closed}){if(dialog)close();if(!lines.length)return;selectedGame=game;selectedLines=lines.map(n=>n.map(z=>z.slice()));groups=pages(selectedLines);stamp=time||new Date().toLocaleString('zh-CN',{hour12:false});current=0;onClose=closed||null;generated=[];prevFocus=document.activeElement;session++;makeModal();if(instant){showPaper();return}stage='shake';const first=selectedLines[0].flatMap((a,i)=>a.map(n=>({n:fmt(n,game),color:game.zones[i]?.color||'red'})));
-content().innerHTML='<p class="show-meta">'+esc(game.name)+' · 演示第1注（共'+selectedLines.length+'注）</p><div class="glass">'+Array.from({length:18},(_,i)=>'<span class="orb jump '+(i%4===0?'blue':'')+'" style="left:'+(36+Math.random()*26)+'%;top:'+(30+Math.random()*32)+'%;animation-duration:'+(.4+Math.random()*.55).toFixed(2)+'s;animation-delay:'+(-Math.random()).toFixed(2)+'s"></span>').join('')+'</div><div class="neck"></div><div class="machine-base"></div><div class="tray" aria-live="polite"></div><p class="show-meta" id="shakeStatus">号码已生成，动画仅作展示</p><button class="sub wide" id="skipShake">跳过动画</button><button class="primary wide" id="toPaper" hidden>确定打印</button>';
+function show({game,lines,time,instant=false,closed}){if(dialog)close();if(!lines.length)return;selectedGame=game;selectedLines=lines.map(n=>n.map(z=>z.slice()));groups=pages(selectedLines);stamp=time||new Date().toLocaleString('zh-CN',{hour12:false});current=0;onClose=closed||null;generated={};prepared=null;prevFocus=document.activeElement;session++;makeModal();if(instant){showPaper();return}stage='shake';const first=selectedLines[0].flatMap((a,i)=>a.map(n=>({n:fmt(n,game),color:game.zones[i]?.color||'red'})));
+content().innerHTML='<p class="show-meta">'+esc(game.name)+' · 演示第1注（共'+selectedLines.length+'注）</p><div class="glass">'+Array.from({length:18},(_,i)=>'<span class="orb jump '+(i%4===0?'blue':'')+'" style="left:'+(36+Math.random()*26)+'%;top:'+(30+Math.random()*32)+'%;animation-duration:'+(.4+Math.random()*.55).toFixed(2)+'s;animation-delay:'+(-Math.random()).toFixed(2)+'s"></span>').join('')+'</div><div class="neck"></div><div class="machine-base"></div><div class="tray" aria-live="polite"></div><p class="show-meta" id="shakeStatus">号码已生成，动画仅作展示</p><button class="sub wide" id="skipShake">跳过动画</button><button class="primary wide" id="toPaper" hidden>生成票据</button>';
 const tray=content().querySelector('.tray'),skip=content().querySelector('#skipShake'),print=content().querySelector('#toPaper');const add=b=>{const x=document.createElement('span');x.className='orb '+b.color;x.textContent=b.n;tray.append(x)};
 function done(force=false){clearTimers();if(force){tray.innerHTML='';first.forEach(add)}stage='done';content().querySelector('.glass').classList.add('done');content().querySelector('#shakeStatus').textContent='摇号完成';skip.hidden=true;print.hidden=false;print.focus()}
 skip.onclick=()=>done(true);print.onclick=showPaper;first.forEach((b,i)=>timers.push(setTimeout(()=>{if(!dialog)return;add(b);if(i===first.length-1)done()},900+i*400)));if(matchMedia('(prefers-reduced-motion:reduce)').matches)done(true)}
-async function getCanvas(i){const k=size+'-'+i;if(!generated[k]){await document.fonts.load('24px Pixel','幸运一票模拟票非真实彩票不可兑奖');generated[k]=renderCanvas(selectedGame,groups[i],i,groups.length,stamp,size)}return generated[k]}
-async function updatePaper(animate=true){const sid=session,idx=current,chosen=size;const c=await getCanvas(idx);if(!dialog||sid!==session||idx!==current||chosen!==size)return;const img=content().querySelector('#paperImg');img.src=c.toDataURL('image/png');img.alt='第 '+(idx+1)+' 张模拟票，非真实彩票，不可兑奖';img.classList.remove('still');img.style.animation='none';void img.offsetWidth;img.style.animation='';if(!animate)img.classList.add('still');content().querySelector('#paperPage').textContent='第 '+(idx+1)+' / '+groups.length+' 张';content().querySelector('#paperPrev').disabled=idx===0;content().querySelector('#paperNext').disabled=idx===groups.length-1}
-function msg(text){if(dialog){content().querySelector('#paperStatus').textContent=text}}
-async function showPaper(){clearTimers();stage='print';dialog.querySelector('#showTitle').textContent='模拟号码纸条';content().innerHTML='<div class="paper-controls"><span id="paperPage">第1张</span><label>票宽 <select id="paperWidth"><option value="80">80 mm</option><option value="58">58 mm</option></select></label></div><div class="printer"><div class="printer-slot"></div></div><div class="feed"><img id="paperImg" class="paper-preview" alt="正在生成模拟票"></div><div class="show-actions"><button class="sub" id="paperPrev">上一张</button><button class="sub" id="paperNext">下一张</button><button class="primary wide" id="paperSave">保存本张 PNG</button><button class="sub" id="paperZip">保存全部 ZIP</button><button class="sub" id="paperPrint">打印 / PDF</button><button class="sub" id="paperShare">分享 / 存入相册</button><button class="sub" id="paperCopy">复制全部号码</button><button class="sub wide" id="paperDone">完成</button></div><p class="paper-help" id="paperStatus">每张最多5注 · 80或58mm热敏纸版式。打印时选择实际纸宽、100%缩放并关闭页眉页脚；锯齿为视觉样式，实际裁切取决于打印机。</p>';
- const q=id=>content().querySelector('#'+id);q('paperWidth').value=String(size);q('paperWidth').onchange=()=>{size=Number(q('paperWidth').value);updatePaper(true).catch(e=>msg(e.message))};q('paperPrev').onclick=()=>{if(current>0){current--;updatePaper(true).catch(e=>msg(e.message))}};q('paperNext').onclick=()=>{if(current<groups.length-1){current++;updatePaper(true).catch(e=>msg(e.message))}};q('paperSave').onclick=async()=>{try{const i=current,n=groups.length,b=await blobOf(await getCanvas(i));download(b,fileName(i,n));msg('已准备 PNG 下载；手机可从下载或文件中保存。')}catch(e){msg(e.message)}};q('paperShare').onclick=async()=>{try{const i=current,b=await blobOf(await getCanvas(i)),f=new File([b],fileName(i,groups.length),{type:'image/png'});if(navigator.canShare?.({files:[f]})){await navigator.share({files:[f]});msg('分享完成，可选择保存至相册或文件。')}else{download(b,f.name);msg('当前浏览器不支持文件分享，已准备 PNG 下载。')}}catch(e){if(e.name!=='AbortError')msg('分享失败，可使用保存 PNG。')}};q('paperZip').onclick=async()=>{const sid=session;try{q('paperZip').disabled=true;msg('正在生成全部票据…');const files=[];for(let i=0;i<groups.length;i++){if(sid!==session)return;const b=await blobOf(await getCanvas(i));files.push({name:fileName(i,groups.length),bytes:new Uint8Array(await b.arrayBuffer())})}download(zip(files),'幸运一票-模拟票.zip');msg('已准备 '+groups.length+' 张 PNG 的 ZIP 下载。')}catch(e){msg(e.message)}finally{if(dialog&&sid===session)q('paperZip').disabled=false}};q('paperPrint').onclick=printAll;q('paperCopy').onclick=async()=>{try{await navigator.clipboard.writeText(selectedLines.map(n=>tokens(selectedGame,n)).join('\n'));msg('已复制号码。')}catch{msg('无法复制，请下载PNG或ZIP。')}};q('paperDone').onclick=close;if(!navigator.share)q('paperShare').textContent='保存到文件';try{await updatePaper(true)}catch(e){msg('票据生成失败：'+e.message)}}
-async function printAll(){if(printing)return;printing=true;const sid=session;try{msg('正在准备打印…');const spec=SIZES[size],root=document.createElement('div');root.className='print-root';const rule=document.createElement('style');rule.id='print-size';rule.textContent='@page{size:'+spec.mm+'mm '+spec.height+'mm;margin:0}.print-page{width:'+spec.mm+'mm;height:'+spec.height+'mm}';document.head.append(rule);for(let i=0;i<groups.length;i++){if(sid!==session){rule.remove();return}const c=await getCanvas(i);const page=document.createElement('div');page.className='print-page';const img=document.createElement('img');img.src=c.toDataURL('image/png');img.alt='模拟票 '+(i+1);page.append(img);root.append(page);await img.decode().catch(()=>{})}document.body.append(root);const cleanup=()=>{root.remove();rule.remove();printing=false};window.addEventListener('afterprint',cleanup,{once:true});msg('在系统打印对话框中选择纸宽或另存为PDF。');window.print();setTimeout(cleanup,60000)}catch(e){msg(e.message);printing=false}}
-window.LuckyTicketPrint={show,pages,draw,renderCanvas,SIZES,zip,close};
+async function getCanvas(i){
+ const chosen=size,key=chosen+'-'+i,sid=session,g=selectedGame,rows=groups[i],n=groups.length,t=stamp;
+ if(generated[key])return generated[key];
+ await document.fonts.load('24px Pixel','幸运一票模拟票非真实彩票不可兑奖');
+ const canvas=renderCanvas(g,rows,i,n,t,chosen);
+ if(sid===session)generated[key]=canvas;
+ return canvas;
+}
+function msg(text){const status=dialog?.querySelector('#paperStatus');if(status)status.textContent=text}
+function saveHint(){return isMobile()?'长按票面也可保存到相册。':'保存为高清 PNG 图片。'}
+async function updatePaper(animate=true){
+ const sid=session,idx=current,chosen=size,valid=()=>dialog&&sid===session&&idx===current&&chosen===size;
+ const q=id=>content().querySelector('#'+id);
+ prepared=null;q('paperSave').disabled=true;if(q('paperShare'))q('paperShare').disabled=true;
+ q('paperPage').textContent='第 '+(idx+1)+' / '+groups.length+' 张';
+ q('paperPrev').disabled=idx===0;q('paperNext').disabled=idx===groups.length-1;
+ msg('正在生成图片…');
+ const c=await getCanvas(idx);if(!valid())return;
+ const img=q('paperImg');img.src=c.toDataURL('image/png');img.alt='第 '+(idx+1)+' 张模拟票，非真实彩票，不可兑奖';img.classList.remove('still');img.style.animation='none';void img.offsetWidth;img.style.animation='';if(!animate)img.classList.add('still');
+ const blob=await blobOf(c);if(!valid())return;
+ const name=fileName(idx,groups.length),file=typeof File==='function'?new File([blob],name,{type:'image/png'}):null;
+ prepared={blob,name,file,sid,idx,chosen};
+ q('paperSave').disabled=false;if(q('paperShare'))q('paperShare').disabled=false;msg(saveHint());
+}
+function currentPaper(){return prepared&&prepared.sid===session&&prepared.idx===current&&prepared.chosen===size?prepared:null}
+function longPressHint(text){msg(text);const img=dialog?.querySelector('#paperImg');img?.scrollIntoView({block:'center',behavior:'smooth'})}
+function shareImage(save=false){
+ const p=currentPaper();if(!p)return;
+ if(!canShareFile(p.file)){longPressHint(save?'请长按上方票面，选择“保存图片”或“存储图像”。':'当前浏览器不支持直接分享照片，请长按票面，选择“发送给朋友”或先保存图片后分享。');return}
+ if(save)msg('请在系统菜单中选择“存储图像”或“保存到文件”。');
+ // File is prepared before the click so native sharing retains the user gesture.
+ try{navigator.share({files:[p.file]}).then(()=>{if(dialog&&p.sid===session)msg(save?'如果选择了保存，可在相册或文件中查看图片。':'已打开系统分享流程。')}).catch(e=>{if(dialog&&p.sid===session&&e.name!=='AbortError')longPressHint('当前环境无法直接分享，请长按票面保存或分享图片。')})}catch(e){longPressHint('当前环境无法直接分享，请长按票面保存或分享图片。')}
+}
+function saveImage(){
+ const p=currentPaper();if(!p)return;
+ if(inWeChat()&&isMobile()){longPressHint('请长按上方票面，选择“保存图片”。');return}
+ if(isAppleMobile()&&canShareFile(p.file)){shareImage(true);return}
+ try{download(p.blob,p.name);msg(isMobile()?'已请求保存图片；可在相册或下载目录查看，也可长按票面保存。':'已开始下载 PNG 图片。')}catch(e){longPressHint('未能直接下载，请长按票面保存图片。')}
+}
+async function showPaper(){
+ clearTimers();stage='paper';dialog.querySelector('#showTitle').textContent='模拟号码纸条';
+ const mobile=isMobile();
+ content().innerHTML='<div class="paper-controls"><span id="paperPage">第1张</span><label>票宽 <select id="paperWidth"><option value="80">80 mm</option><option value="58">58 mm</option></select></label></div><div class="printer"><div class="printer-slot"></div></div><div class="feed"><img id="paperImg" class="paper-preview" alt="正在生成模拟票"></div><div class="paper-nav" '+(groups.length===1?'hidden':'')+'><button class="sub" id="paperPrev" aria-label="上一张票据">上一张</button><button class="sub" id="paperNext" aria-label="下一张票据">下一张</button></div><div class="show-actions paper-actions"><button class="primary '+(mobile?'':'wide')+'" id="paperSave" disabled>保存图片</button>'+(mobile?'<button class="sub" id="paperShare" disabled>分享图片</button>':'')+'</div><p class="paper-help" id="paperStatus" role="status" aria-live="polite">正在生成图片…</p>';
+ const q=id=>content().querySelector('#'+id),refresh=()=>updatePaper(true).catch(e=>msg('票据生成失败：'+e.message));
+ q('paperWidth').value=String(size);q('paperWidth').onchange=()=>{size=Number(q('paperWidth').value);refresh()};
+ q('paperPrev').onclick=()=>{if(current>0){current--;refresh()}};
+ q('paperNext').onclick=()=>{if(current<groups.length-1){current++;refresh()}};
+ q('paperSave').onclick=saveImage;if(q('paperShare'))q('paperShare').onclick=()=>shareImage();
+ await refresh();
+}
+window.LuckyTicketPrint={show,pages,draw,renderCanvas,SIZES,close};
 })();
