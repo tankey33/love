@@ -83,7 +83,7 @@ window.StockLabData = (() => {
  );
  const companies=rows.map(([code,name,sector,industry,desc,logic,style,risk,study,source])=>({type:'stock',code,name,exchange:code.startsWith('6')?'SH':'SZ',sector,industry,desc,logic,style,risk,study,source}));
  companies.push(...funds.map(([code,name,sector,industry,desc,logic,style,risk,study,source])=>({type:'etf',code,name,exchange:code.startsWith('5')?'SH':'SZ',sector,industry,desc,logic,style,risk,study,source})));
- const profile=c=>c.risk?(c.type==='etf'?{...etfRisks[c.risk],axes:etfAxes}:{...risks[c.risk],axes}):null;
+ const profile=c=>{const p=c.type==='etf'?etfRisks[c.risk]:risks[c.risk];return p&&Array.isArray(p.v)&&p.v.length===6&&p.v.every(v=>[1,3,5].includes(v))?{...p,axes:c.type==='etf'?etfAxes:axes}:null};
  const curated=new Map(companies.map(c=>[c.code,c]));
  const sectorFor=(industry='')=>/半导体|计算机|软件|通信|电子|互联网/.test(industry)?'tech':/汽车|机械|装备|电机|电池|船舶|航空|制造/.test(industry)?'manufacture':/食品|饮料|医药|医疗|商贸|零售|旅游|家电|消费/.test(industry)?'consume':/银行|保险|证券|煤炭|石油|电力|能源|有色|金属/.test(industry)?'capital':/沪深300|中证500|中证1000|红利|上证50/.test(industry)?'broad':'other';
  function hydrate(rows){
