@@ -16,7 +16,7 @@
  function count(){const n=E.match(state,quotes).length;$('#match').textContent=n+' 只';$('#matchHero').textContent=n;$('#fortuneNote').textContent=state.fortune==='none'?'玄学加权未启用':E.options.fortune.items[state.fortune]+' · 仅娱乐';$('#generate').disabled=n===0;$('#reroll').disabled=n===0;$('#ticketOpen').disabled=!results.length;return n}
  function empty(noMatch=false){
   results=[];ready=false;$('#ticketOpen').disabled=true;$('#resultStatus').textContent=!E.valid(state)?'自定义价格上限必须不小于下限，且不得为负数。':noMatch?'当前组合无匹配；价格未知标的不参加价格筛选。':'条件已更新，点击生成查看研究候选。';
-  $('#cards').innerHTML='<div class="empty"><span class="empty-icon" aria-hidden="true">▦</span><h3>'+(noMatch?'没有符合条件的标的':'等待生成研究候选')+'</h3><p>'+(noMatch?'尝试选择价格不限或放宽其他条件。':'每组条件取交集，最多抽取 3 只标的。')+'</p>'+(noMatch?'<button class="button secondary" id="emptyReset">重置筛选</button>':'')+'</div>';
+  $('#cards').innerHTML='<div class="empty"><span class="empty-icon" aria-hidden="true">▦</span><h3>'+(noMatch?'没有符合条件的标的':'等待生成研究候选')+'</h3><p>'+(noMatch?'尝试选择价格不限或放宽其他条件。':'每组条件取交集，按所选数量随机抽取标的。')+'</p>'+(noMatch?'<button class="button secondary" id="emptyReset">重置筛选</button>':'')+'</div>';
   $('#emptyReset')?.addEventListener('click',reset);
  }
  function companyCard(c){
