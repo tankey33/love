@@ -150,3 +150,5 @@ async function showPaper(){
 }
 window.LuckyTicketPrint={show,pages,draw,renderCanvas,SIZES,close};
 })();
+
+;(()=>{const s=document.createElement('style');s.textContent=".printer:has(+.feed.thermal-feed){z-index:1}.printer+.feed.thermal-feed{z-index:2;margin-top:-22px!important;min-height:0}.printer+.feed.thermal-feed:before{content:\"\";position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(#0009,transparent);z-index:4;pointer-events:none}";document.head.append(s)})();
