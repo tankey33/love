@@ -23,7 +23,7 @@ async function universe(db){
  if(universeCache&&Date.now()-universeCache.at<30000)return universeCache.data;
  try{
   const {results}=await db.prepare("SELECT code,name,exchange,list_date,status,type,industry,price,quote_time,quote_source,change_pct FROM securities ORDER BY code").all();
-  const data={records:results.map(r=>[r.code,r.name,r.exchange,r.list_date,r.status,r.type,r.industry,r.price,r.quote_time,r.quote_source,r.change_pct]),storage:'D1',asOf:(await db.prepare("SELECT value FROM market_meta WHERE key='last_sync'").first())?.value||'2026-12-25'};
+  const data={records:results.map(r=>[r.code,r.name,r.exchange,r.list_date,r.status,r.type,r.industry,r.price,r.quote_time,r.quote_source,r.change_pct]),storage:'D1',fullSync:(await db.prepare("SELECT value FROM market_meta WHERE key='last_full_sync'").first())?.value||null,autoStatus:(await db.prepare("SELECT value FROM market_meta WHERE key='auto_sync_status'").first())?.value||'not started',asOf:(await db.prepare("SELECT value FROM market_meta WHERE key='last_sync'").first())?.value||'2026-12-25'};
   universeCache={at:Date.now(),data};return data
  }catch(e){return {records:SEED,storage:'snapshot',asOf:'2026-12-25'}}
 }
@@ -77,7 +77,29 @@ async function risk(symbol){
  const score=(v,cap)=>Math.round(Math.min(100,Math.max(0,v/cap*100)));
  return {axes:['年化波动','最大回撤','均线偏离','下跌频率','日内振幅','单日跳变'],v:[score(vol,.8),score(dd,.5),score(gap,.3),score(down,1),score(range,.12),score(jump,.25)],source:b.source,asOf:r.at(-1).time,why:'近60根日K计算的市场风险关注指标；固定阈值归一化，非基本面评级，不复权数据可能受除权影响。'};
 }
-export default {async fetch(request,env={}){
+async function scheduledSync(db){
+ if(!await seed(db))throw Error('DB unavailable');
+ const now=getTime(),day=now.slice(0,10),hm=now.slice(11,16),weekday=new Date(day+'T12:00:00+08:00').getUTCDay();
+ if(weekday===0||weekday===6||!((hm>='09:00'&&hm<='11:35')||(hm>='12:55'&&hm<='15:35')))return;
+ const key='auto_sync_cursor',read=await db.prepare("SELECT value FROM market_meta WHERE key=?").bind(key).first();
+ let c;try{c=JSON.parse(read?.value||'null')}catch{}
+ if(!c||c.day!==day)c={day,scope:'stocks',page:1,seen:0,total:null};
+ const save=async(k,v)=>db.prepare("INSERT OR REPLACE INTO market_meta(key,value) VALUES(?,?)").bind(k,v).run();
+ try{
+ for(let i=0;i<10;i++){
+ const b=await sync(db,c.scope,c.page);if(b.error||!b.received)throw Error(b.error||'Empty page');
+ if(c.total!==null&&c.total!==b.total)throw Error('List changed during scan');
+ c.total=b.total;c.seen+=b.received;
+ if(c.seen>=c.total){
+ if(c.scope==='etf'){await save('last_full_sync',getTime());c={day,scope:'stocks',page:1,seen:0,total:null};await save(key,JSON.stringify(c));break}
+ c={day,scope:'etf',page:1,seen:0,total:null};
+ }else{c.page++;if(c.page>100)throw Error('Page limit')}
+ await save(key,JSON.stringify(c));
+ }
+ await save('auto_sync_status','running');
+ }catch(e){await save('auto_sync_status','error: '+String(e.message).slice(0,150));await save(key,JSON.stringify({day,scope:'stocks',page:1,seen:0,total:null}));throw e}
+}
+export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env.DB))},async fetch(request,env={}){
  const url=new URL(request.url);if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405});
  if(url.pathname==='/api/universe')return respond(await universe(env.DB));
  if(url.pathname==='/api/sync'){try{const result=await sync(env.DB,url.searchParams.get('scope'),Number(url.searchParams.get('page')));return respond(result,result.error?503:200)}catch(e){return respond({error:'行情源暂不可用'},503)}}
