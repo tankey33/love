@@ -1,0 +1,76 @@
+const respond=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+const opts=()=>({headers:{Accept:'*/*','User-Agent':'Mozilla/5.0'},signal:AbortSignal.timeout(7000)});
+const numeric=x=>x!==''&&x!==null&&x!==undefined&&Number.isFinite(Number(x));
+const positive=x=>numeric(x)&&Number(x)>0;
+const symbolOk=s=>/^(sh|sz|bj)\d{6}$/.test(s);
+const secid=s=>(s.startsWith('sh')?'1.':'0.')+s.slice(2);
+function emTime(v){return numeric(v)&&Number(v)>1e9&&Number(v)<4e9?new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(new Date(Number(v)*1000)):null}
+const getTime=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(new Date());
+let seeded;
+async function seed(db){
+ if(!db)return false;
+ if(!seeded)seeded=(async()=>{
+  if((await db.prepare("SELECT value FROM market_meta WHERE key='seed_version'").first())?.value==='2026-12-25')return true;
+  const chunks=[];for(let i=0;i<SEED.length;i+=250)chunks.push(db.prepare("INSERT OR IGNORE INTO securities(code,name,exchange,list_date,status,type) SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]') FROM json_each(?)").bind(JSON.stringify(SEED.slice(i,i+250))));
+  for(let i=0;i<chunks.length;i+=5)await db.batch(chunks.slice(i,i+5));
+  await db.prepare("INSERT OR REPLACE INTO market_meta(key,value) VALUES('seed_version','2026-12-25')").run();return true
+ })().catch(e=>{console.warn('Market seed',e.message);seeded=null;return false});
+ return await seeded
+}
+let universeCache;
+async function universe(db){
+ if(!await seed(db))return {records:SEED,storage:'snapshot',asOf:'2026-12-25'};
+ if(universeCache&&Date.now()-universeCache.at<30000)return universeCache.data;
+ try{
+  const {results}=await db.prepare("SELECT code,name,exchange,list_date,status,type,industry,price,quote_time,quote_source,change_pct FROM securities ORDER BY code").all();
+  const data={records:results.map(r=>[r.code,r.name,r.exchange,r.list_date,r.status,r.type,r.industry,r.price,r.quote_time,r.quote_source,r.change_pct]),storage:'D1',asOf:'2026-12-25'};
+  universeCache={at:Date.now(),data};return data
+ }catch(e){return {records:SEED,storage:'snapshot',asOf:'2026-12-25'}}
+}
+const scopes={stocks:'m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048',etf:'b:MK0021,b:MK0022,b:MK0023,b:MK0024,b:MK0827'};
+async function sync(db,scope,page){
+ if(!scopes[scope]||!Number.isInteger(page)||page<1||page>100)return {error:'Invalid scope or page'};
+ if(!await seed(db))return {error:'数据库未就绪'};
+ const qs=new URLSearchParams({pn:String(page),pz:'100',po:'0',fid:'f12',np:'1',fltt:'2',invt:'2',fs:scopes[scope],fields:'f12,f13,f14,f2,f3,f100,f124'});
+ const res=await fetch('https://push2.eastmoney.com/api/qt/clist/get?'+qs,opts());if(!res.ok)throw Error('行情源不可用');
+ const data=(await res.json())?.data;const raw=Object.values(data?.diff||{});if(!raw.length)throw Error('行情源未返回列表');
+ const records=raw.filter(e=>/^\d{6}$/.test(e.f12)&&e.f14&&(scope==='stocks'||/ETF/i.test(e.f14))).map(e=>{
+  const code=e.f12,exchange=e.f13===1?'SH':/^(4|8|92)/.test(code)?'BJ':'SZ';
+  return [code,e.f14,exchange,scope==='etf'?'etf':'stock',typeof e.f100==='string'&&e.f100!=='-'?e.f100:null,positive(e.f2)?Number(e.f2):null,numeric(e.f3)?Number(e.f3):null,emTime(e.f124),getTime()]
+ });
+ if(records.length)await db.prepare(`INSERT INTO securities(code,name,exchange,type,industry,price,change_pct,quote_time,quote_source,status,updated_at)
+ SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]'),json_extract(value,'$[6]'),json_extract(value,'$[7]'),'东方财富','confirmed',json_extract(value,'$[8]') FROM json_each(?) WHERE 1
+ ON CONFLICT(code) DO UPDATE SET name=excluded.name,exchange=excluded.exchange,type=excluded.type,industry=coalesce(excluded.industry,securities.industry),price=coalesce(excluded.price,securities.price),change_pct=coalesce(excluded.change_pct,securities.change_pct),quote_time=coalesce(excluded.quote_time,securities.quote_time),quote_source=CASE WHEN excluded.price IS NOT NULL THEN excluded.quote_source ELSE securities.quote_source END,status='confirmed',updated_at=excluded.updated_at`).bind(JSON.stringify(records)).run();
+ universeCache=null;
+ return {total:Number(data.total)||raw.length,received:raw.length,records}
+}
+async function quotes(symbols){
+ const out={},allowed=new Set(symbols);
+ try{const r=await fetch('https://qt.gtimg.cn/q='+symbols.join(','),opts());if(r.ok){const ab=await r.arrayBuffer();let raw;try{raw=new TextDecoder('gb18030').decode(ab)}catch{raw=new TextDecoder().decode(ab)}
+  for(const m of raw.matchAll(/v_(sh|sz|bj)(\d{6})="([^"]*)"/g)){const [,market,code,value]=m,f=value.split('~');if(!allowed.has(market+code)||f[2]!==code||!positive(f[3])||!/^\d{14}$/.test(f[30]||''))continue;const t=f[30];out[code]={price:Number(f[3]),time:t.slice(0,4)+'-'+t.slice(4,6)+'-'+t.slice(6,8)+' '+t.slice(8,10)+':'+t.slice(10,12)+':'+t.slice(12,14),source:'腾讯财经',change:numeric(f[32])?Number(f[32]):null}}
+ }}catch{}
+ const missing=symbols.filter(s=>!out[s.slice(2)]);
+ if(missing.length)try{const r=await fetch('https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&np=1&fields=f2,f3,f12,f124&secids='+missing.map(secid).join(','),opts());if(r.ok)for(const e of Object.values((await r.json())?.data?.diff||{})){if(missing.some(s=>s.slice(2)===e.f12)&&positive(e.f2))out[e.f12]={price:Number(e.f2),time:emTime(e.f124),source:'东方财富',change:numeric(e.f3)?Number(e.f3):null}}}catch{}
+ return out
+}
+function normalize(rows,source){
+ const out=[];
+ for(const r of rows){const [time,o,c,h,l,v]=typeof r==='string'?r.split(','):r;const open=Number(o),close=Number(c),high=Number(h),low=Number(l);if(!/^\d{4}-?\d{2}-?\d{2}/.test(time)||![open,close,high,low].every(x=>Number.isFinite(x)&&x>0)||high<Math.max(open,close)||low>Math.min(open,close)||high<low)continue;out.push({time,open,close,high,low,volume:numeric(v)?Number(v):null})}
+ return out.sort((a,b)=>a.time.localeCompare(b.time))
+}
+function yearly(rows){const years=new Map();for(const r of rows){const y=r.time.slice(0,4);if(!years.has(y))years.set(y,{...r,time:y});else{const x=years.get(y);x.close=r.close;x.high=Math.max(x.high,r.high);x.low=Math.min(x.low,r.low);x.volume=x.volume===null||r.volume===null?null:x.volume+r.volume}}return [...years.values()]}
+async function kline(symbol,period){
+ if(!symbolOk(symbol)||!['year','month','day','hour'].includes(period))return {error:'Invalid symbol or period'};
+ const klt={year:103,month:103,day:101,hour:60}[period],qs=new URLSearchParams({secid:secid(symbol),klt:String(klt),fqt:'0',lmt:period==='year'?'600':'120',end:'20500101',fields1:'f1,f2,f3,f4,f5,f6',fields2:'f51,f52,f53,f54,f55,f56'});
+ try{const r=await fetch('https://push2his.eastmoney.com/api/qt/stock/kline/get?'+qs,opts());if(r.ok){const raw=(await r.json())?.data?.klines;let rows=normalize(raw||[]);if(rows.length)return {rows:period==='year'?yearly(rows):rows,source:'东方财富',adjustment:'不复权',period}}}catch{}
+ if(period!=='hour')try{const unit=period==='day'?'day':'month',r=await fetch('https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param='+encodeURIComponent(symbol+','+unit+',,,'+(period==='year'?600:120)+','),opts());if(r.ok){const d=(await r.json())?.data?.[symbol];let rows=normalize(d?.[unit]||[]);if(rows.length)return {rows:period==='year'?yearly(rows):rows,source:'腾讯财经',adjustment:'不复权',period}}}catch{}
+ return {rows:[],error:'该周期行情暂不可用'}
+}
+export default {async fetch(request,env={}){
+ const url=new URL(request.url);if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405});
+ if(url.pathname==='/api/universe')return respond(await universe(env.DB));
+ if(url.pathname==='/api/sync'){try{const result=await sync(env.DB,url.searchParams.get('scope'),Number(url.searchParams.get('page')));return respond(result,result.error?503:200)}catch(e){return respond({error:'行情源暂不可用'},503)}}
+ if(url.pathname==='/api/quotes'){const symbols=(url.searchParams.get('symbols')||SYMBOLS.join(',')).split(',').filter(symbolOk).slice(0,60);const out=await quotes(symbols);return respond({quotes:out},Object.keys(out).length?200:503)}
+ if(url.pathname==='/api/kline'){const out=await kline(url.searchParams.get('symbol')||'',url.searchParams.get('period'));return respond(out,out.rows?.length?200:503)}
+ return env.ASSETS?env.ASSETS.fetch(request):new Response('Not found',{status:404});
+}};

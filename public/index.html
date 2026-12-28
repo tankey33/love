@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111426"><meta name="description" content="大A研选机台——多维筛选条件、A股个股与ETF研究候选与六维风险关注雷达。玄学仅为趣味彩蛋，不是投资建议。">
+<title>大A研选机台 · A股像素研究所</title>
+<link rel="icon" href="assets/icon.png" type="image/png"><link rel="preload" href="assets/pixel.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="masthead">
+ <div class="shell top"><div class="brand"><div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div><div class="brand-title">大A研选机台</div><div class="brand-en">A-SHARE · PIXEL RESEARCH</div></div></div><a class="method-link" href="#method">研究规则</a></div>
+ <div class="pixel-strip" aria-hidden="true"></div>
+</header>
+<main class="shell">
+ <section class="hero">
+  <div><h1>全市场 · 研究筛选</h1><p class="sub" id="dbState">正在加载代码库</p></div>
+  <div class="overview" aria-label="数据概况"><div><strong id="sampleCount">—</strong><span>可筛选标的</span></div><div><strong id="matchHero">—</strong><span>符合条件</span></div><div class="as-of"><span>代码库快照</span><strong id="asOf">2026-12-25</strong></div></div>
+ </section>
+ <div class="wish-box"><span class="wish-star" aria-hidden="true">✦</span><p id="wishText">愿好运常伴，也愿理性始终在线。</p><span class="wish-label">今日吉语</span></div>
+ <section class="panel generator" aria-labelledby="filterTitle">
+  <div class="panel-heading"><div><h2 id="filterTitle"><span class="square"></span> 设置研究条件</h2></div><button class="button secondary" id="reset">重置</button></div>
+  <div class="quote-status"><span id="quoteState" role="status">正在读取行情…</span><button class="button secondary" id="quoteRefresh">更新全市场行情</button></div><form id="filters" class="filter-grid"></form>
+  <div class="filter-footer"><div class="match-summary"><span class="match-dot"></span><strong id="match">20 只</strong><span>符合筛选条件</span><span class="muted" id="fortuneNote">玄学排序未启用</span></div><button id="generate" class="button generate"><span class="slot-icon" aria-hidden="true">◆</span> 生成研究候选</button></div>
+ </section>
+ <section id="results" class="results-section" aria-labelledby="resultTitle"><div class="results-head"><div><h2 id="resultTitle"><span class="square"></span> 研究候选</h2><p id="resultStatus" role="status" aria-live="polite">准备生成名单</p></div><div class="result-buttons"><button class="button secondary" id="reroll">再生成一组</button><button class="button ticket-button" id="ticketOpen" disabled>生成研究小票</button></div></div><div id="cards" class="card-grid"></div></section>
+ <details id="method" class="panel methodology"><summary>筛选规则与风险图怎么看</summary><div class="method-body">
+ <div><h3>数据与筛选</h3><p>沪深北代码基准来自 <a href="https://github.com/1nchaos/adata/blob/c1685b43b3fa24d127a8956f14b118c8f53cfe0d/adata/stock/info/cache/all_code.csv" target="_blank" rel="noopener">adata 2026-12-25 快照</a>（Apache-2.0）。历史退市、缺上市日期标的不默认抽取。行业、主线、风险资料缺失时不虚构；价格筛选只覆盖有报价标的。ETF 列表以同步行情源为准。</p><h3>玄学加权</h3><p>自定义吉利数字匹配代码，吉利词匹配简称、行业。只改变随机权重，每次独立抽取，不预测收益。</p></div>
+ <div><h3>风险关注图</h3><p>仅在有定性研究模板时绘制，不代表实测风险。报价及K线来自第三方，可能延迟或暂不可用。</p></div></div></details>
+</main>
+<footer class="shell footer"><div><strong>大A研选机台 V1.2</strong><p>愿你红盘常在，理性常伴。数据仅供研究，不构成投资建议。</p></div><div class="source-links"><a href="https://www.sse.com.cn/assortment/stock/home/" target="_blank" rel="noopener">上交所</a><a href="https://www.szse.cn/market/product/stock/list/index.html" target="_blank" rel="noopener">深交所</a><a href="https://www.cninfo.com.cn/" target="_blank" rel="noopener">巨潮资讯</a></div></footer>
+<dialog id="trendDialog" class="trend-dialog" aria-labelledby="trendName">
+ <div class="trend-heading"><div><span class="code" id="trendCode"></span><h2 id="trendName">股价走势</h2></div><button class="button secondary" id="trendClose" aria-label="关闭走势图">关闭</button></div>
+ <div class="trend-controls" role="group" aria-label="走势周期"><button data-period="year" aria-pressed="false">年</button><button data-period="month" aria-pressed="false">月</button><button data-period="day" aria-pressed="true">日</button><button data-period="hour" aria-pressed="false">时</button><span id="trendPeriod">日K</span></div>
+ <p class="trend-status" id="trendStatus" role="status">第三方行情组件 · 可能延迟</p>
+ <div id="trendChart" class="trend-chart"></div>
+ <p class="trend-note">红涨绿跌 · 不复权历史行情。年K由实际月K汇总，可能包含未结束周期。</p>
+ <div class="trend-links"><a id="trendTV" class="button secondary" target="_blank" rel="noopener noreferrer">TradingView 原页</a><a id="trendEM" class="button secondary" target="_blank" rel="noopener noreferrer">东方财富行情</a></div>
+</dialog>
+<dialog id="ticketDialog" class="trend-dialog ticket-dialog" aria-labelledby="ticketTitle">
+<div class="trend-heading"><div><h2 id="ticketTitle">像素研究小票</h2><span class="muted">80mm · 热敏票据样式</span></div><button class="button secondary" id="ticketClose">关闭</button></div>
+<div class="ticket-preview"><canvas id="ticketCanvas" width="624" height="900" aria-label="研究小票预览"></canvas></div>
+<div class="ticket-actions"><button class="button generate" id="ticketPrint">打印小票</button><button class="button secondary" id="ticketSave">保存照片</button><button class="button secondary" id="ticketShare">分享</button></div>
+<p class="trend-note">这是研究记录，不是证券交易凭证。实际热敏打印请选择 80mm 纸宽、100% 缩放、关闭页眉页脚。</p>
+</dialog><div id="printArea" aria-hidden="true"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="data.js"></script><script src="engine.js"></script><script src="app.js"></script><script src="trend.js"></script><script src="ticket.js"></script>
+</body>
+</html>
