@@ -50,3 +50,5 @@ const thermalStyle=document.createElement('style');thermalStyle.textContent='.th
  $('ticketSave').addEventListener('click',save);$('ticketPrint').addEventListener('click',()=>window.print());
  $('ticketShare').addEventListener('click',async()=>{try{const blob=await new Promise(r=>canvas.toBlob(r,'image/png'));const file=new File([blob],'大A研究小票.png',{type:'image/png'});if(navigator.canShare?.({files:[file]})){await navigator.share({files:[file],title:'大A研究小票'});return}save();A.showToast('已进入图片保存，请从相册分享')}catch(e){if(e.name!=='AbortError'){save();A.showToast('请保存图片后分享')}}});
 })();
+
+;(()=>{const s=document.createElement('style');s.textContent=".thermal-printer{z-index:1!important}.thermal-printer+.thermal-feed{z-index:2;margin-top:-9px!important;background:transparent;padding-top:0!important}.thermal-printer+.thermal-feed:before{content:\"\";position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(#0009,transparent);z-index:4;pointer-events:none}";document.head.append(s)})();
