@@ -17,7 +17,7 @@ text(c,'幸运一票',W/2,61,35);text(c,'模拟票 / 非真实彩票 / 不可兑
 dash(c,129);text(c,game.name,W/2,173,39);text(c,'模拟号码纸条',30,215,24,'left');text(c,'第 '+(page+1)+'/'+total+' 张 · '+lines.length+' 注',W-30,215,24,'right');
 text(c,'模拟生成时间 '+time,30,249,21,'left');dash(c,265);
 lines.forEach((n,i)=>{const y=305+i*85;text(c,'ABCDE'[i],33,y+34,26,'left');c.fillStyle='#171717';numbers(c,tokens(game,n),83,y,489)});
-dash(c,735);text(c,'仅供娱乐和概率科普',W/2,779,25);text(c,'SIMULATION · NOT VALID FOR REDEMPTION',W/2,813,16);
+dash(c,735);text(c,'愿你好运常伴，惊喜不期而遇！',W/2,779,25);text(c,'SIMULATION · NOT VALID FOR REDEMPTION',W/2,813,16);
 text(c,'非售票凭证 · 无兑奖效力',W/2,849,23);c.restore()}
 function renderCanvas(g,rows,index,n,time,size){const spec=SIZES[size],canvas=document.createElement('canvas');canvas.width=Math.round(spec.mm/25.4*300);canvas.height=Math.round(spec.height/25.4*300);const c=canvas.getContext('2d');c.scale(canvas.width/W,canvas.height/H);draw(c,{game:g,lines:rows,page:index,total:n,time});return canvas}
 const fileName=(i,n)=>'幸运一票-模拟票-'+String(i+1).padStart(2,'0')+'-'+n+'.png';
