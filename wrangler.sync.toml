@@ -10,3 +10,5 @@ crons = ["*/5 * * * 1-5"]
 binding = "DB"
 database_name = "stock-market"
 database_id = "17aae5eb-c871-4ed2-8621-9bf07a03c527"
+
+# Deploy from the stock production branch using npm run build.
