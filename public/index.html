@@ -9,7 +9,7 @@
 <link rel="icon" href="/assets/favicon-16.png?v=20261228" type="image/png" sizes="16x16">
 <link rel="icon" href="/assets/favicon-32.png?v=20261228" type="image/png" sizes="32x32">
 <link rel="icon" href="/assets/favicon-48.png?v=20261228" type="image/png" sizes="48x48"><link rel="preload" href="assets/pixel.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=ticket-20261228">
 <meta property="og:image:secure_url" content="https://astock.itestv.com/assets/icon.png"><meta property="og:image:type" content="image/png"><link rel="image_src" href="https://astock.itestv.com/assets/icon.png"><link rel="apple-touch-icon" href="https://astock.itestv.com/assets/icon.png"></head>
 <body>
 <header class="masthead">
@@ -44,11 +44,11 @@
 </dialog>
 <dialog id="ticketDialog" class="trend-dialog ticket-dialog" aria-labelledby="ticketTitle">
 <div class="trend-heading"><div><h2 id="ticketTitle">像素研究小票</h2><span class="muted">80mm · 热敏票据样式</span></div><button class="button secondary" id="ticketClose">关闭</button></div>
-<div class="ticket-preview"><canvas id="ticketCanvas" width="624" height="900" aria-label="研究小票预览"></canvas></div>
-<div class="ticket-actions"><button class="button generate" id="ticketPrint">打印小票</button><button class="button secondary" id="ticketSave">保存照片</button><button class="button secondary" id="ticketShare">分享</button></div>
-<p class="trend-note">这是研究记录，不是证券交易凭证。实际热敏打印请选择 80mm 纸宽、100% 缩放、关闭页眉页脚。</p>
+<div class="ticket-preview"><img id="ticketImg" width="624" height="900" alt="研究小票预览"></div>
+<div class="ticket-actions"><button class="button generate" id="ticketSave" disabled>保存图片</button><button class="button secondary" id="ticketShare" hidden disabled>分享图片</button></div>
+<p class="trend-note" id="ticketStatus" role="status" aria-live="polite">正在生成图片…</p><p class="trend-note">这是研究记录，不是证券交易凭证。</p>
 </dialog><div id="printArea" aria-hidden="true"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<script src="data.js?v=1.5"></script><script src="engine.js?v=1.5"></script><script src="app.js?v=1.5"></script><script src="trend.js?v=1.5"></script><script src="ticket.js?v=slot-20261228"></script>
+<script src="data.js?v=1.5"></script><script src="engine.js?v=1.5"></script><script src="app.js?v=1.5"></script><script src="trend.js?v=1.5"></script><script src="ticket.js?v=flat-20261228"></script>
 </body>
 </html>
