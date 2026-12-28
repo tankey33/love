@@ -10,16 +10,16 @@ function thermalFeed(paper,animate=true,source=paper){
  if(!w||!sw||!sh)return;
  const h=w*sh/sw,dpr=Math.min(devicePixelRatio||1,2),view=document.createElement('canvas');view.className='thermal-curve';view.width=Math.ceil(w*dpr);view.height=Math.ceil(h*dpr);view.style.width=w+'px';view.style.height='0px';view.setAttribute('aria-hidden','true');
  const ctx=view.getContext('2d');if(!ctx)return;ctx.scale(dpr,dpr);host.append(view);paper.classList.add('thermal-hidden');
- let frame=0,start=null,ended=false;const cleanup=()=>{cancelAnimationFrame(frame);view.remove();paper.classList.remove('thermal-hidden');thermalRuns.delete(host)};thermalRuns.set(host,cleanup);
+ let frame=0,start=null;const cleanup=()=>{cancelAnimationFrame(frame);view.remove();paper.classList.remove('thermal-hidden');thermalRuns.delete(host)};thermalRuns.set(host,cleanup);
  const radius=Math.min(95,w*.29),curl=Math.min(h*.38,radius*1.22),duration=Math.max(1600,Math.min(4200,h*5));
- function tick(now){if(!host.isConnected){cleanup();return}if(start===null)start=now;const t=Math.min(1,(now-start)/duration),len=h*t;let y=0;
+ function tick(now){if(!host.isConnected){cleanup();return}if(start===null)start=now;const elapsed=now-start,t=Math.min(1,elapsed/duration),len=h*t,unroll=Math.min(1,Math.max(0,(elapsed-duration)/320)),bend=1-unroll*unroll*(3-2*unroll);let y=0;
  ctx.clearRect(0,0,w,h);
- for(let s=0;s<len;s+=1.5){const ds=Math.min(1.5,len-s),a=Math.max(0,(s-(len-curl))/curl)*1.12,dy=ds*Math.cos(a),depth=radius*(1-Math.cos(a)),scale=1/(1+depth/500),ww=w*scale,x=(w-ww)/2;
+ for(let s=0;s<len;s+=1.5){const ds=Math.min(1.5,len-s),a=Math.max(0,(s-(len-curl))/curl)*1.12*bend,dy=ds*Math.cos(a),depth=radius*(1-Math.cos(a)),scale=1/(1+depth/500),ww=w*scale,x=(w-ww)/2;
  ctx.drawImage(source,0,s/h*sh,sw,ds/h*sh,x,y,ww,dy+.55);
  ctx.fillStyle='rgba(0,0,0,'+(Math.sin(a)*.24)+')';if(a>0){ctx.globalCompositeOperation='source-atop';ctx.fillRect(x,y,ww,dy+.55);ctx.globalCompositeOperation='source-over'}y+=dy;
  }
  view.style.height=h+'px';view.style.clipPath='inset(0 0 '+Math.max(0,h-y-1)+'px 0)';view.style.marginBottom=-Math.max(0,h-y)+'px';
- if(t<1)frame=requestAnimationFrame(tick);else{ended=true;view.style.cursor='pointer';view.title='点击查看平整票面';view.onclick=cleanup;paper.classList.add('thermal-hidden');}
+ if(unroll<1)frame=requestAnimationFrame(tick);else cleanup();
  }
  frame=requestAnimationFrame(tick);
 }
