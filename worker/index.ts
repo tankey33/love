@@ -207,10 +207,10 @@ app.get('/api/locations/search',async c=>{
 });
 app.get('/api/categories',async c=>c.json({categories:(await q(c.env,'SELECT id,name,icon FROM categories ORDER BY id').all()).results}));
 app.post('/api/admin/categories',async c=>{admin(c);const b=await body(c),name=str(b.name,'事项名称',20),icon=str(b.icon,'emoji',16);if(!/\p{Extended_Pictographic}/u.test(icon)||/[a-zA-Z\u4e00-\u9fff]/.test(icon))fail(400,'请输入 emoji 图标');try{await c.env.DB.batch([q(c.env,'INSERT INTO categories(name,icon,created_at) VALUES(?,?,?)',name,icon,now()),audit(c.env,auth(c).id,'category_added',name)]);}catch{return fail(409,'事项名称已经存在')}return c.json({ok:true})});
-async function fields(env:Env,b:Record<string,unknown>){
+async function fields(env:Env,b:Record<string,unknown>,preservedDeadline?:number){
  const category=str(b.category,'事项',20),cat=await q(env,'SELECT name,icon FROM categories WHERE name=?',category).first<{name:string;icon:string}>();
  if(!cat)return fail(400,'请选择有效事项');
- const t=now(),start=integer(b.start_at,'开始时间',t+1,4102444800000),end=b.end_at==null?null:integer(b.end_at,'结束时间',start+1,4102444800000),deadline=b.deadline==null?start:integer(b.deadline,'确认截止',t+1,start);
+ const t=now(),start=integer(b.start_at,'开始时间',t+1,4102444800000),end=b.end_at==null?null:integer(b.end_at,'结束时间',start+1,4102444800000),deadline=b.deadline==null?start:integer(b.deadline,'确认截止',b.deadline===preservedDeadline?Math.min(t+1,preservedDeadline!):t+1,start);
  const budget=b.budget==null?null:typeof b.budget==='number'&&Number.isFinite(b.budget)&&b.budget>=0&&b.budget<=10000000?b.budget:fail(400,'预算不正确');
  const budgetType=budget===null?null:(b.budget_type==='person'||b.budget_type==='total'?b.budget_type:fail(400,'请选择预算类型'));
  const address=str(b.location_address??'','地点地址',240,0),poi=b.location_poi_id==null?null:str(b.location_poi_id,'地点编号',100);
@@ -221,7 +221,7 @@ async function fields(env:Env,b:Record<string,unknown>){
 async function getActivity(c:C,id:string){const a=await q(c.env,'SELECT a.* FROM activity_current a JOIN participants p ON p.activity_id=a.id WHERE a.id=? AND p.user_id=?',id,auth(c).id).first<Activity>();if(!a)return fail(404,'活动不存在');return a}
 async function conflicts(env:Env,start:number,end:number|null,id=''){return (await q(env,"SELECT id,name,start_at,end_at FROM activity_current WHERE status='approved' AND id<>? AND start_at<=? AND coalesce(end_at,start_at)>=?",id,end??start,start).all()).results}
 async function expire(env:Env){const t=now();await env.DB.batch([q(env,"UPDATE activities SET status='expired',updated_at=? WHERE status IN('pending','reviewing') AND id IN(SELECT id FROM activity_current WHERE deadline<=?)",t,t),q(env,"UPDATE activities SET status='completed',updated_at=? WHERE status='approved' AND id IN(SELECT id FROM activity_current WHERE coalesce(end_at,start_at)<=?)",t,t)])}
-app.get('/api/activities',async c=>{await expire(c.env);return c.json({activities:(await q(c.env,`SELECT a.*,d.decision AS my_decision FROM activity_current a JOIN participants p ON p.activity_id=a.id LEFT JOIN decisions d ON d.activity_id=a.id AND d.version=a.version AND d.user_id=p.user_id WHERE p.user_id=? ORDER BY a.start_at DESC`,auth(c).id).all()).results})});
+app.get('/api/activities',async c=>{await expire(c.env);return c.json({activities:(await q(c.env,`SELECT a.*,d.decision AS my_decision FROM activity_current a JOIN participants p ON p.activity_id=a.id LEFT JOIN decisions d ON d.activity_id=a.id AND d.version=a.approval_version AND d.user_id=p.user_id WHERE p.user_id=? ORDER BY a.start_at DESC`,auth(c).id).all()).results})});
 app.post('/api/activities/conflicts',async c=>{const b=await body(c),f=await fields(c.env,b);return c.json({conflicts:await conflicts(c.env,f.start,f.end,typeof b.id==='string'?b.id:'')})});
 app.post('/api/activities',async c=>{
  const f=await fields(c.env,await body(c)),u=auth(c),t=now(),id=crypto.randomUUID(),num='NJ-'+new Date(t).toISOString().slice(0,10).replaceAll('-','')+'-'+id.slice(0,8).toUpperCase();
@@ -244,7 +244,7 @@ app.get('/api/activities/:id/calendar',async c=>{
 app.get('/api/activities/:id',async c=>{
  await expire(c.env);const a=await getActivity(c,c.req.param('id'));
  const [participants,events,versions]=await Promise.all([
- q(c.env,`SELECT u.id,u.name,d.decision,d.reason,d.created_at FROM participants p JOIN users u ON p.user_id=u.id LEFT JOIN decisions d ON d.activity_id=p.activity_id AND d.user_id=p.user_id AND d.version=? WHERE p.activity_id=? ORDER BY u.slot`,a.version,a.id).all(),
+ q(c.env,`SELECT u.id,u.name,d.decision,d.reason,d.created_at FROM participants p JOIN users u ON p.user_id=u.id LEFT JOIN decisions d ON d.activity_id=p.activity_id AND d.user_id=p.user_id AND d.version=? WHERE p.activity_id=? ORDER BY u.slot`,a.approval_version,a.id).all(),
  q(c.env,`SELECT e.id,e.kind,e.version,e.created_at,u.name AS actor,e.snapshot FROM events e LEFT JOIN users u ON u.id=e.actor WHERE e.activity_id=? ORDER BY e.id DESC`,a.id).all(),
  q(c.env,'SELECT * FROM versions WHERE activity_id=? ORDER BY version DESC',a.id).all()]);
  return c.json({activity:a,participants:participants.results,events:events.results,versions:versions.results});
@@ -258,13 +258,16 @@ app.post('/api/activities/:id/decision',async c=>{
  if(!r[0].meta.changes)fail(409,'本轮已决定、已结束或版本已失效');return c.json({ok:true});
 });
 app.post('/api/activities/:id/edit',async c=>{
- const a=await getActivity(c,c.req.param('id')),b=await body(c),f=await fields(c.env,b),version=integer(b.version,'版本',1,1000000),t=now(),mutation=random();
- if(a.creator_id!==auth(c).id)fail(403,'仅发起人可以修改');await expire(c.env);
+ const a=await getActivity(c,c.req.param('id')),b=await body(c),version=integer(b.version,'版本',1,1000000),t=now(),mutation=random();
+ if(a.creator_id!==auth(c).id)fail(403,'仅发起人可以修改');
+ const mode=b.edit_mode??'reapprove';if(mode!=='notify'&&mode!=='reapprove')return fail(400,'请选择修改方式');
+ const reason=str(b.change_reason??'','修改原因',300,0),f=await fields(c.env,b,mode==='notify'?a.deadline:undefined);
+ await expire(c.env);
  const r=await c.env.DB.batch([
- q(c.env,`UPDATE activities SET version=version+1,status='pending',mutation=?,updated_at=? WHERE id=? AND creator_id=? AND version=? AND status IN('pending','reviewing','approved') AND id IN(SELECT id FROM activity_current WHERE start_at>?)`,mutation,t,a.id,auth(c).id,version,t),
- q(c.env,'INSERT INTO versions(activity_id,version,category,name,start_at,end_at,location,budget,budget_type,notes,deadline,created_at,category_label,category_icon,location_address,location_lng,location_lat,location_poi_id) SELECT id,version,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM activities WHERE id=? AND mutation=?',f.category,f.name,f.start,f.end,f.location,f.budget,f.budgetType,f.notes,f.deadline,t,f.label,f.icon,f.address,f.lng,f.lat,f.poi,a.id,mutation)
+ q(c.env,`UPDATE activities SET version=version+1,status=CASE WHEN ?='notify' THEN 'approved' ELSE 'pending' END,mutation=?,updated_at=? WHERE id=? AND creator_id=? AND version=? AND status IN('pending','reviewing','approved') AND id IN(SELECT id FROM activity_current WHERE start_at>?) AND (?='reapprove' OR (status='approved' AND id IN(SELECT id FROM activity_current WHERE confirmed=3)))`,mode,mutation,t,a.id,auth(c).id,version,t,mode),
+ q(c.env,`INSERT INTO versions(activity_id,version,category,name,start_at,end_at,location,budget,budget_type,notes,deadline,created_at,category_label,category_icon,location_address,location_lng,location_lat,location_poi_id,edit_mode,change_reason,approval_version) SELECT id,version,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?='notify' THEN (SELECT coalesce(v.approval_version,v.version) FROM versions v WHERE v.activity_id=activities.id AND v.version=activities.version-1) ELSE NULL END FROM activities WHERE id=? AND mutation=?`,f.category,f.name,f.start,f.end,f.location,f.budget,f.budgetType,f.notes,f.deadline,t,f.label,f.icon,f.address,f.lng,f.lat,f.poi,mode,reason,mode,a.id,mutation)
  ]);
- if(!r[0].meta.changes)fail(409,'活动已开始、结束或版本已失效');return c.json({ok:true,conflicts:await conflicts(c.env,f.start,f.end,a.id)});
+ if(!r[0].meta.changes)fail(409,'活动已开始、结束、版本已失效，或尚未全员通过（不能仅通知）');return c.json({ok:true,conflicts:await conflicts(c.env,f.start,f.end,a.id)});
 });
 app.post('/api/activities/:id/cancel',async c=>{
  const a=await getActivity(c,c.req.param('id')),b=await body(c),reason=str(b.reason,'取消原因',300),version=integer(b.version,'版本',1,1000000),t=now();if(a.creator_id!==auth(c).id)fail(403,'仅发起人可以取消');await expire(c.env);

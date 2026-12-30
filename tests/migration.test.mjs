@@ -29,3 +29,25 @@ test('upgrade populated database removes old group configuration and tasks, pres
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
  }finally{db.close()}
 });
+
+test('upgrade preserves real approvals, notification versions point to original round, forged source rejected',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  const migration='0012_activity_edit_modes.sql';
+  for(const f of readdirSync('migrations').filter(x=>x.endsWith('.sql')&&x<migration).sort())db.exec(readFileSync('migrations/'+f,'utf8'));
+  for(let i=1;i<=3;i++)db.prepare("INSERT INTO users(id,slot,email,name,role,password_hash,salt,verified,created_at) VALUES(?,?,?,?,?,'hash','salt',1,0)").run('u'+i,i,'u'+i+'@example.invalid','成员'+i,i===1?'admin':'member');
+  db.exec("INSERT INTO activities(id,number,creator_id,status,mutation,created_at,updated_at) VALUES('a','OA-1','u1','pending','m',0,0); INSERT INTO participants SELECT 'a',id FROM users; INSERT INTO versions(activity_id,version,category,name,start_at,location,deadline,created_at) VALUES('a',1,'约饭','活动',10000,'旧地点',10000,0);");
+  for(let i=1;i<=3;i++)db.prepare("INSERT INTO decisions(activity_id,version,user_id,decision,created_at) VALUES('a',1,?,'confirm',?)").run('u'+i,i);
+  db.exec(readFileSync('migrations/'+migration,'utf8'));
+  assert.deepEqual({...db.prepare("SELECT status,confirmed,approval_version FROM activity_current").get()},{status:'approved',confirmed:3,approval_version:1});
+  db.exec("UPDATE activities SET version=2 WHERE id='a'");
+  const insert=db.prepare("INSERT INTO versions(activity_id,version,category,name,start_at,location,deadline,created_at,edit_mode,approval_version) VALUES('a',2,'约饭','活动',11000,'新地点',11000,5,'notify',?)");
+  assert.throws(()=>insert.run(null),/invalid approval source/);
+  insert.run(1);
+  assert.deepEqual({...db.prepare("SELECT status,confirmed,approval_version FROM activity_current").get()},{status:'approved',confirmed:3,approval_version:1});
+  assert.equal(db.prepare("SELECT count(*) AS count FROM decisions").get().count,3);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM events WHERE kind='approved'").get().count,1);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM outbox o JOIN events e ON e.id=o.event_id WHERE e.kind='modified' AND e.version=2").get().count,3);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+ }finally{db.close()}
+});

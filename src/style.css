@@ -87,3 +87,15 @@ button,.button{min-height:44px;line-height:1.4;gap:6px;max-width:100%}
  .place-search-row{grid-template-columns:minmax(0,1fr)}
  .place-search-row button{width:100%}
 }
+
+/* Modification mode selection and immutable version diff. */
+.edit-options{min-width:0;margin:24px 0 0;padding:16px;border:1px solid #d7e1db;border-radius:12px;display:grid;gap:12px}
+.edit-options legend{font-weight:700;padding:0 6px}
+.edit-option{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid #d7e1db;border-radius:10px;cursor:pointer}
+.edit-option:has(input:checked){border-color:#234b3e;background:#eef5f0}
+.edit-option input[type=radio]{width:20px;height:20px;min-height:0;margin:2px 0 0;flex:0 0 20px;accent-color:#234b3e}
+.edit-option span{min-width:0;display:grid;gap:4px}
+.edit-option small,.version-row small{display:block;line-height:1.5;font-weight:400}
+.change-reason{display:grid;gap:8px}
+.version-row{display:grid;gap:5px;overflow-wrap:anywhere}
+.revision-change{padding:6px 0;border-top:1px solid #e3e9e5}

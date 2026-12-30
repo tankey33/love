@@ -76,6 +76,22 @@ try{
  assert.equal(results.length,3);const approved=await detail(a,first);assert.equal(approved.activity.status,'approved');assert.equal(approved.activity.confirmed,3);
  assert.equal(approved.events.filter(e=>e.kind==='approved').length,1);
  const download=await fetch(base+'/activities/'+first+'/calendar?v=1',{headers:{Cookie:a.cookie}});assert.equal(download.status,200);assert.match(download.headers.get('content-type'),/text\/calendar/);assert.match(await download.text(),/SUMMARY:三人通过/);await a.req('/activities/'+first+'/calendar?v=2',undefined,409);await decide(a,first,'confirm',1,409);
+ const revised=await newActivity('修改已通过');await a.req('/activities/'+revised+'/edit',{...payload('未通过不能仅通知'),version:1,edit_mode:'notify'},409);
+ await Promise.all([decide(a,revised),decide(b,revised),decide(c,revised)]);
+ const initial=await detail(a,revised),newFields=payload('变更后',{location:'变更地点',notes:'新备注',start_at:Date.now()+24*3600000,end_at:Date.now()+25*3600000});
+ await b.req('/activities/'+revised+'/edit',{...newFields,version:1,edit_mode:'notify'},403);
+ await a.req('/activities/'+revised+'/edit',{...newFields,version:1,edit_mode:'invalid'},400);
+ const edits=await Promise.allSettled([a.req('/activities/'+revised+'/edit',{...newFields,version:1,edit_mode:'notify',change_reason:'改地点'}),a.req('/activities/'+revised+'/edit',{...newFields,version:1,edit_mode:'notify',change_reason:'改地点'})]);
+ assert.equal(edits.filter(x=>x.status==='fulfilled').length,1);
+ let updated=await detail(a,revised);assert.equal(updated.activity.version,2);assert.equal(updated.activity.status,'approved');assert.equal(updated.activity.confirmed,3);assert.equal(updated.activity.approval_version,1);assert.deepEqual(updated.participants,initial.participants);
+ assert.equal(updated.events.filter(e=>e.kind==='approved').length,1);const mod=updated.events.find(e=>e.kind==='modified');assert.equal(JSON.parse(mod.snapshot).edit_mode,'notify');assert.equal(JSON.parse(mod.snapshot).change_reason,'改地点');assert.equal((await a.req('/admin/outbox')).jobs.filter(j=>j.event_id===mod.id).length,3);
+ assert.equal((await b.req('/activities')).activities.find(x=>x.id===revised).my_decision,'confirm');
+ await decide(b,revised,'confirm',1,409);await decide(b,revised,'confirm',2,409);await a.req('/activities/'+revised+'/calendar?v=1',undefined,409);
+ const newIcs=await fetch(base+'/activities/'+revised+'/calendar?v=2',{headers:{Cookie:a.cookie}});assert.equal(newIcs.status,200);const ics=await newIcs.text();assert.match(ics,/SEQUENCE:2/);assert.match(ics,/SUMMARY:变更后/);assert.ok(ics.includes('UID:'+revised+'@oa.itestv.com'));
+ await a.req('/activities/'+revised+'/edit',{...newFields,name:'再次通知',version:2,edit_mode:'notify'});updated=await detail(a,revised);assert.equal(updated.activity.approval_version,1);assert.equal(updated.activity.confirmed,3);assert.deepEqual(updated.participants,initial.participants);
+ await a.req('/activities/'+revised+'/edit',{...newFields,name:'重新审批',version:3,edit_mode:'reapprove'});updated=await detail(a,revised);assert.equal(updated.activity.approval_version,4);assert.equal(updated.activity.confirmed,0);assert.equal(updated.activity.status,'pending');assert.ok(updated.participants.every(p=>p.decision===null));
+ await decide(c,revised,'confirm',3,409);await Promise.all([decide(a,revised,'confirm',4),decide(b,revised,'confirm',4),decide(c,revised,'confirm',4)]);assert.equal((await detail(a,revised)).activity.status,'approved');
+ console.log('PASS 已通过两种修改模式、保留真实审批、并发版本冲突、连续通知、重新审批、旧链接和日历版本');
  const reject=await newActivity('拒绝');await decide(b,reject,'reject');assert.equal((await detail(a,reject)).activity.status,'rejected');await decide(c,reject,'confirm',1,409);
  await a.req('/activities/'+reject+'/edit',{...payload('不能修改'),version:1},409);
  const edit=await newActivity('改期');await decide(a,edit);await a.req('/activities/'+edit+'/edit',{...payload('新版本'),version:1});
@@ -128,6 +144,11 @@ try{
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1);
   assert.equal(overflow,false,'mobile overflow '+path);
  }
+ await page.goto(origin+'/activity/'+revised+'/edit');await page.getByRole('heading',{name:'修改申请'}).waitFor();
+ assert.ok(await page.getByRole('radio',{name:/重新审批/}).isChecked());await page.getByRole('radio',{name:/仅通知/}).check();await page.getByRole('button',{name:'保存并通知全员'}).waitFor();await page.getByLabel('活动名称').fill('移动端仅通知');await page.getByLabel('修改原因（选填）').fill('界面测试');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1),false);
+ await page.getByRole('button',{name:'保存并通知全员'}).click();await page.getByRole('heading',{name:'审批详情'}).waitFor();await page.getByText('本版本仅通知，沿用 V4 的原审批记录。').waitFor();assert.equal((await detail(a,revised)).activity.status,'approved');
+ await page.setViewportSize({width:320,height:700});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1),false);await page.setViewportSize({width:390,height:844});
  await page.goto(origin+'/activity/'+first+'?v=1&calendar=1');await page.getByRole('link',{name:'添加到日历'}).waitFor();const downloadPromise=page.waitForEvent('download');await page.getByRole('link',{name:'添加到日历'}).click();assert.match((await downloadPromise).suggestedFilename(),/\.ics$/);
  await page.goto(origin+'/admin');await page.getByRole('heading',{name:'管理员设置'}).waitFor();assert.equal(await page.getByText('企业微信通知',{exact:true}).count(),0);await page.goto(origin+'/new');await page.getByLabel('活动名称').fill('浏览器端到端');await page.getByLabel('开始时间（北京时间）').fill(new Date(Date.now()+48*3600000).toISOString().slice(0,16));await page.getByLabel('地点',{exact:true}).fill('浏览器测试地点');await page.getByRole('button',{name:/浏览器测试地点（模拟地点）/}).click();await page.getByText('✓ 已选择地点',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1),false);await page.getByRole('button',{name:'提交申请'}).click();
  await page.getByRole('heading',{name:'审批详情'}).waitFor();await page.getByText('扬州市测试路 1 号',{exact:true}).waitFor();assert.match(await page.getByRole('link',{name:'高德地图',exact:true}).getAttribute('href'),/marker\?position=/);await page.getByRole('button',{name:'确认参加'}).click();await page.getByText('已确认',{exact:true}).waitFor();
