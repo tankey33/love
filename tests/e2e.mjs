@@ -150,7 +150,24 @@ try{
  await page.getByRole('button',{name:'保存并通知全员'}).click();await page.getByRole('heading',{name:'审批详情'}).waitFor();await page.getByText('本版本仅通知，沿用 V4 的原审批记录。').waitFor();assert.equal((await detail(a,revised)).activity.status,'approved');
  await page.setViewportSize({width:320,height:700});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1),false);await page.setViewportSize({width:390,height:844});
  await page.goto(origin+'/activity/'+first+'?v=1&calendar=1');await page.getByRole('link',{name:'添加到日历'}).waitFor();const downloadPromise=page.waitForEvent('download');await page.getByRole('link',{name:'添加到日历'}).click();assert.match((await downloadPromise).suggestedFilename(),/\.ics$/);
- await page.goto(origin+'/admin');await page.getByRole('heading',{name:'管理员设置'}).waitFor();assert.equal(await page.getByText('企业微信通知',{exact:true}).count(),0);await page.goto(origin+'/new');await page.getByLabel('活动名称').fill('浏览器端到端');await page.getByLabel('开始时间（北京时间）').fill(new Date(Date.now()+48*3600000).toISOString().slice(0,16));await page.getByLabel('地点',{exact:true}).fill('浏览器测试地点');await page.getByRole('button',{name:/浏览器测试地点（模拟地点）/}).click();await page.getByText('✓ 已选择地点',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1),false);await page.getByRole('button',{name:'提交申请'}).click();
+ await page.goto(origin+'/admin');await page.getByRole('heading',{name:'管理员设置'}).waitFor();assert.equal(await page.getByText('企业微信通知',{exact:true}).count(),0);await page.goto(origin+'/new');await page.getByLabel('活动名称').fill('浏览器端到端');await page.getByLabel('开始时间（北京时间）').fill(new Date(Date.now()+48*3600000).toISOString().slice(0,16));await page.getByLabel('地点',{exact:true}).fill('浏览器测试地点');await page.getByRole('button',{name:/浏览器测试地点（模拟地点）/}).waitFor();
+ // Measure the actual input and results, not just document overflow: a zero-width
+ // field can fit inside the viewport and still be unusable.
+ for(const width of [320,360,390,402,768,1280]){
+  await page.setViewportSize({width,height:844});
+  const layout=await page.evaluate(()=>{
+   const row=document.querySelector('.place-search-row'),input=row.querySelector('input'),button=row.querySelector('button'),city=document.querySelector('.place-picker label input'),results=[...document.querySelectorAll('.place-results button')],r=row.getBoundingClientRect(),i=input.getBoundingClientRect(),b=button.getBoundingClientRect(),c=city.getBoundingClientRect();
+   return {rowWidth:r.width,inputWidth:i.width,buttonWidth:b.width,gap:b.left-i.right,inputStart:i.left-row.getBoundingClientRect().left,buttonEnd:r.right-b.right,heightDiff:Math.abs(i.height-b.height),cityDiff:Math.abs(c.width-r.width),fontDiff:getComputedStyle(input).fontSize!==getComputedStyle(city).fontSize,textOffsets:results.map(x=>x.querySelector('strong').getBoundingClientRect().left-x.getBoundingClientRect().left),alignments:results.map(x=>getComputedStyle(x.querySelector('strong')).textAlign),overflow:document.documentElement.scrollWidth>window.innerWidth+1};
+  });
+  assert.ok(layout.inputWidth>=Math.min(140,layout.rowWidth*.55),'usable input '+width+' '+JSON.stringify(layout));
+  assert.ok(Math.abs(layout.rowWidth-layout.inputWidth-layout.buttonWidth-layout.gap)<=1,'input fills remaining width '+width);
+  assert.ok(Math.abs(layout.inputStart)<=1&&Math.abs(layout.buttonEnd)<=1&&layout.heightDiff<=1&&layout.cityDiff<=1&&!layout.fontDiff,'aligned fields '+width+' '+JSON.stringify(layout));
+  assert.ok(layout.textOffsets.length>=2&&layout.textOffsets.every(x=>Math.abs(x-layout.textOffsets[0])<=1)&&layout.alignments.every(x=>x==='left'),'left-aligned search results '+width);
+  assert.equal(layout.overflow,false,'search layout overflow '+width);
+ }
+ await page.setViewportSize({width:390,height:844});await page.locator('.place-picker').screenshot({path:'/tmp/oa-place-picker-mobile.png'});
+ console.log('PASS 地点输入框实际宽度、搜索按钮等高、城市输入框及结果左对齐（320/360/390/402/768/1280px）');
+ await page.getByRole('button',{name:/浏览器测试地点（模拟地点）/}).click();await page.getByText('✓ 已选择地点',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1),false);await page.getByRole('button',{name:'提交申请'}).click();
  await page.getByRole('heading',{name:'审批详情'}).waitFor();await page.getByText('扬州市测试路 1 号',{exact:true}).waitFor();assert.match(await page.getByRole('link',{name:'高德地图',exact:true}).getAttribute('href'),/marker\?position=/);await page.getByRole('button',{name:'确认参加'}).click();await page.getByText('已确认',{exact:true}).waitFor();
  await page.screenshot({path:'/tmp/oa-mobile-detail.png',fullPage:true});
  await page.setViewportSize({width:1280,height:900});await page.goto(origin+'/');await page.getByRole('heading',{name:'你好，管理员'}).waitFor();await page.screenshot({path:'/tmp/oa-desktop.png',fullPage:true});
