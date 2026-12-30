@@ -20,7 +20,8 @@ export function mailer(env:Env):Mailer { return {async send(m) {
   if(!env.RESEND_API_KEY)throw new Error('email not configured');
   const from=cfg?.mail_sender_email?cfg.mail_sender_name+' <'+cfg.mail_sender_email+'>':env.MAIL_FROM;
   let res:Response;
-  try{res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',headers:{authorization:'Bearer '+env.RESEND_API_KEY,'content-type':'application/json',...(m.idempotency?{'Idempotency-Key':m.idempotency}:{})},body:JSON.stringify({from,to:[m.to],subject:m.subject,text:m.text,...(m.html?{html:m.html}:{})}),signal:AbortSignal.timeout(10000)});}catch{throw new Error('resend connection failed')}
+  try{res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'manual',headers:{authorization:'Bearer '+env.RESEND_API_KEY,'content-type':'application/json',...(m.idempotency?{'Idempotency-Key':m.idempotency}:{})},body:JSON.stringify({from,to:[m.to],subject:m.subject,text:m.text,...(m.html?{html:m.html}:{})}),signal:AbortSignal.timeout(10000)});}catch(e){console.warn('Resend request failed',e instanceof TypeError?'TypeError':e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'Timeout':'NetworkError');throw new Error('resend connection failed')}
+  if(res.status>=300&&res.status<400){console.warn('Resend redirect rejected',res.status);throw new Error('resend unexpected redirect')}
   if(!res.ok)throw new Error(resendFailure(res.status,await res.json().catch(()=>null)));
 }}}
 type Outbox={id:number;event_id:number;channel:string;recipient:string;attempts:number;kind:string;actor:string;activity_id:string;version:number;snapshot:string;actor_name:string|null;creator_email:string;recipient_name:string|null};
