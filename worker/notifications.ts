@@ -1,15 +1,26 @@
+import {connect} from 'cloudflare:sockets';
+import {sendSmtp} from './smtp';
+import {resendFailure,safeMailError} from './mail-errors';
 import {approvedSubject,approvedBody,approvedEmailHtml} from './calendar';
 import {decrypt,random,webhookUrl} from './security';
 import {type Env,type Settings,MOCK,q,now,MIN,fmt,statusText} from './types';
 type Mail={to:string;subject:string;text:string;html?:string;idempotency?:string};
 export interface Mailer { send(m:Mail):Promise<void> }
+export function smtpConfigured(env:Env,cfg:Settings|null){return !!cfg?.smtp_user&&(cfg.smtp_password_source==='worker'?!!env.SMTP_PASSWORD:cfg.smtp_password_source==='encrypted'&&!!cfg.smtp_password_cipher)}
+export function mailConfigured(env:Env,cfg:Settings|null){return cfg?.mail_provider==='smtp'?smtpConfigured(env,cfg):!!env.RESEND_API_KEY}
 export function mailer(env:Env):Mailer { return {async send(m) {
   if(MOCK(env)){if(env.MOCK_FAIL==='true')throw new Error('mock failure');return;}
+  const cfg=await q(env,'SELECT * FROM settings WHERE id=1').first<Settings>();
+  if(cfg?.mail_provider==='smtp'){
+   if(!smtpConfigured(env,cfg)||!cfg.smtp_user)throw new Error('smtp not configured');
+   const password=cfg.smtp_password_source==='worker'?env.SMTP_PASSWORD!:await decrypt(cfg.smtp_password_cipher!,env.ENCRYPTION_KEY);
+   await sendSmtp({host:cfg.smtp_host,port:cfg.smtp_port,security:cfg.smtp_security,user:cfg.smtp_user,password,sender:cfg.mail_sender_email??cfg.smtp_user,name:cfg.mail_sender_name},m,(address,options)=>connect(address,{...options,allowHalfOpen:false}));return;
+  }
   if(!env.RESEND_API_KEY)throw new Error('email not configured');
-  const cfg=await q(env,'SELECT mail_sender_email,mail_sender_name FROM settings WHERE id=1').first<Settings>();
   const from=cfg?.mail_sender_email?cfg.mail_sender_name+' <'+cfg.mail_sender_email+'>':env.MAIL_FROM;
-  const res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',headers:{authorization:'Bearer '+env.RESEND_API_KEY,'content-type':'application/json',...(m.idempotency?{'Idempotency-Key':m.idempotency}:{})},body:JSON.stringify({from,to:[m.to],subject:m.subject,text:m.text,...(m.html?{html:m.html}:{})}),signal:AbortSignal.timeout(10000)});
-  if(!res.ok)throw new Error('mail HTTP '+res.status);
+  let res:Response;
+  try{res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',headers:{authorization:'Bearer '+env.RESEND_API_KEY,'content-type':'application/json',...(m.idempotency?{'Idempotency-Key':m.idempotency}:{})},body:JSON.stringify({from,to:[m.to],subject:m.subject,text:m.text,...(m.html?{html:m.html}:{})}),signal:AbortSignal.timeout(10000)});}catch{throw new Error('resend connection failed')}
+  if(!res.ok)throw new Error(resendFailure(res.status,await res.json().catch(()=>null)));
 }}}
 export async function sendWechat(env:Env,url:string,content:string) {
   const safe=webhookUrl(url); if(MOCK(env)){if(env.MOCK_FAIL==='true')throw new Error('mock failure');return;}
@@ -56,7 +67,7 @@ export async function dispatch(env:Env,limit=20) {
           else await sendWechat(env,await decrypt(settings.webhook_cipher,env.ENCRYPTION_KEY),message);
         }
       }
-    }catch(err){result=row.attempts>=5?'failed':'pending';detail=err instanceof Error&&/^(mail HTTP \d+|wechat HTTP \d+|wechat errcode \d+|mock failure|email not configured)$/.test(err.message)?err.message:'delivery error';}
+    }catch(err){result=row.attempts>=5?'failed':'pending';detail=err instanceof Error&&/^(wechat HTTP \d+|wechat errcode \d+)$/.test(err.message)?err.message:safeMailError(err);}
     await env.DB.batch([
       q(env,'INSERT INTO delivery_logs(outbox_id,attempt,result,detail,created_at) SELECT id,attempts,?,?,? FROM outbox WHERE id=? AND lease=?',result,detail,now(),row.id,lease),
       q(env,'UPDATE outbox SET state=?,last_error=?,next_at=?,lease=NULL,lease_until=NULL WHERE id=? AND lease=?',result,detail,now()+Math.min(60,2**row.attempts)*MIN,row.id,lease)

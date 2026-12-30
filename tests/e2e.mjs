@@ -102,6 +102,11 @@ try{
  await a.req('/admin/webhook',{action:'disable'});const disabled=await newActivity('停用');const de=(await detail(a,disabled)).events;assert.equal((await a.req('/admin/outbox')).jobs.filter(j=>j.channel==='wechat'&&de.some(e=>e.id===j.event_id)).length,0);
  await a.req('/admin/mail',{sender_email:'oa@example.invalid',sender_name:'难聚三人',subject:'{{title}} · {{name}}',template:'{{link}} {{event}}'});
  assert.equal((await a.req('/admin/settings')).mail_sender_email,'oa@example.invalid');assert.match((await a.req('/admin/settings')).mail_approved_body,/全|均已同意/);
+ const smtp={sender_email:'sender@example.com',sender_name:'难聚三人',subject:'{{title}} · {{name}}',template:'{{link}} {{event}}',mail_provider:'smtp',smtp_host:'smtp.exmail.qq.com',smtp_port:465,smtp_security:'tls',smtp_user:'sender@example.com',smtp_password:'local-mock-auth-code'};
+ await ordinaryAdmin.req('/admin/mail',smtp,403);await a.req('/admin/mail',{...smtp,smtp_host:'127.0.0.1'},400);await a.req('/admin/mail',{...smtp,smtp_security:'off'},400);await a.req('/admin/mail',{...smtp,smtp_port:25},400);
+ await a.req('/admin/mail',smtp);const mailSettings=await a.req('/admin/settings');assert.equal(mailSettings.mail_provider,'smtp');assert.equal(mailSettings.smtp_configured,true);assert.equal(mailSettings.smtp_password_source,'encrypted');assert.ok(!JSON.stringify(mailSettings).includes(smtp.smtp_password));assert.ok(!('smtp_password_cipher' in mailSettings));
+ await a.req('/admin/mail',{...smtp,smtp_password:''});await a.req('/admin/mail',{...smtp,smtp_host:'smtp.example.com',smtp_password:''},400);await a.req('/admin/mail-test',{});
+ console.log('PASS SMTP 配置、密钥脱敏、禁止不安全主机和端口、换服务器重新授权、模拟发信');
  console.log('PASS Webhook 校验、测试启用、三次确认及独立终态、失败退避重试补发、停用、邮件模板');
  assert.ok((await a.req('/activities/conflicts',payload('冲突核查'))).conflicts.length>0);
  const reminder=(await detail(a,first)).events;assert.ok(reminder.some(e=>e.kind==='reminder'));

@@ -5,3 +5,5 @@ SETUP_CODE=local-setup-change-me
 PASSWORD_PEPPER=local-password-pepper-change-me
 ENCRYPTION_KEY=local-encryption-key-change-me-at-least-32
 RESEND_API_KEY=
+# Optional initial SMTP secret. Admin UI can also store an encrypted authorization code.
+SMTP_PASSWORD=

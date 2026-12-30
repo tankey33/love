@@ -2,7 +2,9 @@ import {Hono} from 'hono';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import type {Context} from 'hono';
 import {hash,random,salt,passwordHash,equals,encrypt,decrypt,webhookUrl} from './security';
-import {mailer,sendWechat,housekeeping,dispatch} from './notifications';
+import {mailer,sendWechat,housekeeping,dispatch,mailConfigured,smtpConfigured} from './notifications';
+import {smtpHost,smtpPort} from './smtp';
+import {safeMailError,mailErrorMessage} from './mail-errors';
 import {calendarFile,approvedSubject,approvedBody} from './calendar';
 import {type AppEnv,type Env,type User,type Auth,type Settings,type Activity,MOCK,q,now,DAY,MIN} from './types';
 const app=new Hono<AppEnv>();
@@ -256,21 +258,40 @@ app.post('/api/activities/:id/cancel',async c=>{
  const a=await getActivity(c,c.req.param('id')),b=await body(c),reason=str(b.reason,'取消原因',300),version=integer(b.version,'版本',1,1000000),t=now();if(a.creator_id!==auth(c).id)fail(403,'仅发起人可以取消');await expire(c.env);
  const r=await q(c.env,`UPDATE activities SET status='cancelled',cancel_reason=?,updated_at=? WHERE id=? AND creator_id=? AND version=? AND status IN('pending','reviewing','approved') AND id IN(SELECT id FROM activity_current WHERE start_at>?)`,reason,t,a.id,auth(c).id,version,t).run();if(!r.meta.changes)fail(409,'活动已开始、结束或版本已失效');return c.json({ok:true});
 });
-app.get('/api/admin/settings',async c=>{admin(c);const s=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();return c.json({reminder_minutes:s?.reminder_minutes,webhook_configured:!!s?.webhook_cipher,webhook_masked:s?.webhook_cipher?'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=••••••••':null,webhook_tested:!!s?.webhook_tested,webhook_enabled:!!s?.webhook_enabled,mail_sender_email:s?.mail_sender_email??'',mail_sender_name:s?.mail_sender_name??'难聚三人',mail_subject:s?.mail_subject,mail_body:s?.mail_body,mail_approved_subject:s?.mail_approved_subject??approvedSubject,mail_approved_body:s?.mail_approved_body??approvedBody,mail_configured:!!c.env.RESEND_API_KEY,default_from:c.env.MAIL_FROM,mock:MOCK(c.env)})});
+app.get('/api/admin/settings',async c=>{admin(c);const s=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();return c.json({reminder_minutes:s?.reminder_minutes,webhook_configured:!!s?.webhook_cipher,webhook_masked:s?.webhook_cipher?'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=••••••••':null,webhook_tested:!!s?.webhook_tested,webhook_enabled:!!s?.webhook_enabled,mail_sender_email:s?.mail_sender_email??'',mail_sender_name:s?.mail_sender_name??'难聚三人',mail_subject:s?.mail_subject,mail_body:s?.mail_body,mail_approved_subject:s?.mail_approved_subject??approvedSubject,mail_approved_body:s?.mail_approved_body??approvedBody,mail_provider:s?.mail_provider??'resend',smtp_host:s?.smtp_host??'smtp.exmail.qq.com',smtp_port:s?.smtp_port??465,smtp_security:s?.smtp_security??'tls',smtp_user:s?.smtp_user??'',smtp_configured:smtpConfigured(c.env,s),smtp_password_source:s?.smtp_password_source??'none',mail_configured:mailConfigured(c.env,s),default_from:c.env.MAIL_FROM,mock:MOCK(c.env)})});
 app.post('/api/admin/settings',async c=>{admin(c);const b=await body(c),m=integer(b.reminder_minutes,'提醒分钟',1,10080);await c.env.DB.batch([q(c.env,'UPDATE settings SET reminder_minutes=? WHERE id=1',m),audit(c.env,auth(c).id,'reminder_settings',null)]);return c.json({ok:true})});
 app.post('/api/admin/mail',async c=>{
  admin(c);const b=await body(c),sender=b.sender_email?email(b.sender_email):null,name=str(b.sender_name,'发件名称',60),subject=str(b.subject,'邮件主题',200),template=str(b.template,'邮件模板',5000),approvedSub=str(b.approved_subject??approvedSubject,'通过邮件主题',200),approvedText=str(b.approved_template??approvedBody,'通过邮件模板',5000);
  if(/[\r\n<>]/.test(name)||/[\r\n]/.test(subject+approvedSub)||![template,approvedText].every(v=>v.includes('{{link}}')&&v.includes('{{event}}')))fail(400,'发件名称或模板不正确；正文须包含 {{link}} 和 {{event}}');
  const allowed=new Set(['recipient','title','name','number','version','creator','time','location','progress','status','actor','reason','link','event']);
  for(const m of (subject+' '+template+' '+approvedSub+' '+approvedText).matchAll(/\{\{([^}]+)\}\}/g))if(!allowed.has(m[1]))fail(400,'模板含未知变量');
- await c.env.DB.batch([q(c.env,'UPDATE settings SET mail_sender_email=?,mail_sender_name=?,mail_subject=?,mail_body=?,mail_approved_subject=?,mail_approved_body=? WHERE id=1',sender,name,subject,template,approvedSub,approvedText),audit(c.env,auth(c).id,'mail_settings',null)]);
+ const cfg=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();if(!cfg)return fail(503,'设置暂不可用');
+ const provider=b.mail_provider??cfg.mail_provider;if(provider!=='resend'&&provider!=='smtp')return fail(400,'请选择邮件发送方式');
+ let host=cfg.smtp_host,port=cfg.smtp_port,security=cfg.smtp_security,user=cfg.smtp_user,source=cfg.smtp_password_source,cipher=cfg.smtp_password_cipher;
+ if(provider==='smtp'){
+  try{host=smtpHost(str(b.smtp_host??host,'SMTP 服务器',253));const sec=b.smtp_security??security;if(sec!=='tls'&&sec!=='starttls')return fail(400,'SMTP 必须使用 TLS 或 STARTTLS');security=sec;port=smtpPort(integer(b.smtp_port??port,'SMTP 端口',1,65535),security);}catch{return fail(400,'请输入公网 SMTP 域名和加密端口（465、587、994 或 2525）')}
+  user=email(b.smtp_user??user);if(sender&&sender!==user)return fail(400,'SMTP 发件邮箱应与登录邮箱一致；请同时修改这两项');
+  const changed=host!==cfg.smtp_host||port!==cfg.smtp_port||security!==cfg.smtp_security||user!==cfg.smtp_user;
+  if(b.smtp_password!==undefined&&b.smtp_password!==''){
+   if(typeof b.smtp_password!=='string'||b.smtp_password.length>512||!b.smtp_password||/[\r\n\0]/.test(b.smtp_password))return fail(400,'SMTP 授权码格式不正确');
+   cipher=await encrypt(b.smtp_password,c.env.ENCRYPTION_KEY);source='encrypted';
+  }else if(changed||!smtpConfigured(c.env,cfg))return fail(400,'首次设置或更换 SMTP 连接参数时，请输入邮箱授权码');
+ }
+ await c.env.DB.batch([q(c.env,'UPDATE settings SET mail_sender_email=?,mail_sender_name=?,mail_subject=?,mail_body=?,mail_approved_subject=?,mail_approved_body=?,mail_provider=?,smtp_host=?,smtp_port=?,smtp_security=?,smtp_user=?,smtp_password_source=?,smtp_password_cipher=? WHERE id=1',sender,name,subject,template,approvedSub,approvedText,provider,host,port,security,user,source,cipher),audit(c.env,auth(c).id,'mail_settings',null)]);
  return c.json({ok:true});
 });
 app.post('/api/admin/mail-test',async c=>{
  admin(c);await limit(c,'mail-test:'+auth(c).id,5);
- if(!MOCK(c.env)&&!c.env.RESEND_API_KEY)return fail(400,'尚未配置 RESEND_API_KEY，请在 Cloudflare 添加密钥');
- try{await mailer(c.env).send({to:auth(c).email,subject:'【难聚三人】邮件发送测试',text:'邮件发送测试成功。'});}catch{return fail(503,'邮件发送失败，请检查 Resend 密钥、发件域名验证和发件地址')}
- await audit(c.env,auth(c).id,'mail_test',null).run();
+ const cfg=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();
+ if(!MOCK(c.env)&&!mailConfigured(c.env,cfg)){
+  await audit(c.env,auth(c).id,'mail_test_failed',null,'email not configured').run();
+  return fail(400,'邮件发送尚未配置，请先保存 SMTP 授权码或添加 Resend 密钥');
+ }
+ try{await mailer(c.env).send({to:auth(c).email,subject:'【难聚三人】邮件发送测试',text:'邮件发送测试成功。'});}catch(e){
+  const detail=safeMailError(e);await audit(c.env,auth(c).id,'mail_test_failed',null,detail).run();
+  return fail(503,mailErrorMessage(detail));
+ }
+ await audit(c.env,auth(c).id,'mail_test',null,MOCK(c.env)?'本地模拟成功':(cfg?.mail_provider==='smtp'?'SMTP':'Resend API')+' 已接受测试邮件').run();
  return c.json({message:MOCK(c.env)?'本地模拟邮件测试成功':'测试邮件已提交发送，请检查管理员邮箱'});
 });
 app.post('/api/admin/webhook',async c=>{
@@ -290,7 +311,7 @@ app.post('/api/admin/webhook',async c=>{
  }else fail(400,'未知操作');return c.json({ok:true});
 });
 app.get('/api/admin/outbox',async c=>{admin(c);return c.json({jobs:(await q(c.env,'SELECT o.id,o.event_id,o.channel,o.recipient,o.state,o.attempts,o.next_at,o.last_error,e.kind FROM outbox o JOIN events e ON e.id=o.event_id ORDER BY o.id DESC LIMIT 150').all()).results,logs:(await q(c.env,'SELECT * FROM delivery_logs ORDER BY id DESC LIMIT 100').all()).results})});
-app.get('/api/admin/audit',async c=>{admin(c);return c.json({logs:(await q(c.env,'SELECT a.id,a.action,a.target,a.created_at,u.name AS actor FROM audit a LEFT JOIN users u ON u.id=a.actor ORDER BY a.id DESC LIMIT 200').all()).results})});
+app.get('/api/admin/audit',async c=>{admin(c);return c.json({logs:(await q(c.env,"SELECT a.id,a.action,a.target,a.created_at,CASE WHEN a.action IN('mail_test','mail_test_failed') THEN a.detail END AS detail,u.name AS actor FROM audit a LEFT JOIN users u ON u.id=a.actor ORDER BY a.id DESC LIMIT 200").all()).results})});
 app.post('/api/admin/outbox/:id/retry',async c=>{admin(c);const id=Number(c.req.param('id'));if(!Number.isSafeInteger(id))fail(400,'任务编号无效');const r=await q(c.env,"UPDATE outbox SET state='pending',attempts=0,next_at=?,last_error=NULL WHERE id=? AND state='failed' AND (channel='email' OR (SELECT webhook_enabled FROM settings WHERE id=1)=1)",now(),id).run();if(!r.meta.changes)fail(409,'仅可补发失败且渠道已启用的任务');await audit(c.env,auth(c).id,'retry',String(id)).run();return c.json({ok:true})});
 app.post('/api/admin/mock-run',async c=>{admin(c);if(!MOCK(c.env))fail(404,'不存在');const b=await body(c);if(b.retryNow===true)await q(c.env,"UPDATE outbox SET next_at=? WHERE state='pending'",now()).run();await housekeeping(b.fail===true?{...c.env,MOCK_FAIL:'true'}:c.env);return c.json({ok:true})});
 app.all('/api/*',c=>c.json({error:'接口不存在'},404));
