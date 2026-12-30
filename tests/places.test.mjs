@@ -14,7 +14,7 @@ test('server calls fixed HTTPS endpoint and sanitizes upstream errors',async()=>
   assert.equal(url.origin,'https://restapi.amap.com');assert.equal(url.pathname,'/v3/place/text');assert.equal(url.searchParams.get('keywords'),'火锅 &x=1');assert.equal(url.searchParams.get('citylimit'),'true');assert.equal(options.redirect,'manual');
   return Response.json({status:'1',pois:[]})
  });
- await assert.rejects(searchPlaces('test-key','饭店','',async()=>{throw Error('test-key')}),e=>!e.message.includes('test-key')&&e.message.includes('无法连接'));
+ await assert.rejects(searchPlaces('test-key','饭店','',async()=>{throw Error('test-key')}),e=>!e.message.includes('test-key')&&e.message.includes('网络连接失败'));
 });
 test('use GCJ-02 pins for AMap and Tencent; fall back to text for old activities',()=>{
  const a={location:'火锅店',location_address:'仪征市测试路',location_lng:119.2,location_lat:32.3};
