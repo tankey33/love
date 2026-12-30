@@ -32,15 +32,17 @@ async function token(env:Env,purpose:string,to:string,slot:number|null,ttl:numbe
  await mailer(env).send({to,subject:'【难聚三人】'+({invite:'成员邀请',verify:'验证邮箱',reset:'重置密码'}[purpose]),text:'请在有效期内打开以下链接完成操作。此链接仅可使用一次。\n'+link});
  return MOCK(env)?{mockLink:link}:{};
 }
-async function createSession(c:C,u:User){
- const raw=random(),csrf=random();await q(c.env,'INSERT INTO sessions(hash,user_id,csrf,expires_at) VALUES(?,?,?,?)',await hash(raw),u.id,csrf,now()+7*DAY).run();
+async function createSession(c:C,u:User,passwordAuthenticated=false){
+ const adminAccess=u.role==='admin'&&passwordAuthenticated;
+ // Restricted administrator sessions use a distinct cookie format rejected by pre-0009 Workers.
+ const raw=(u.role==='admin'&&!adminAccess?'m':'')+random(),csrf=random();await q(c.env,'INSERT INTO sessions(hash,user_id,csrf,expires_at,admin_access) VALUES(?,?,?,?,?)',await hash(raw),u.id,csrf,now()+7*DAY,adminAccess?1:0).run();
  setCookie(c,'oa_session',raw,{httpOnly:true,secure:true,sameSite:'Strict',path:'/',maxAge:7*86400});
- return c.json({user:safeUser(u),csrf});
+ return c.json({user:safeUser({...u,role:adminAccess?'admin':'member'}),csrf});
 }
 async function loadSession(c:C){
- const raw=getCookie(c,'oa_session');if(!raw||!/^\w{64}$/.test(raw))return null;
+ const raw=getCookie(c,'oa_session');if(!raw||!/^(?:m)?[0-9a-f]{64}$/.test(raw))return null;
  const h=await hash(raw);
- return q(c.env,'SELECT u.id,u.slot,u.email,u.name,u.role,u.verified,u.must_change_password,u.verification_method,u.login_account_hint,s.csrf,s.hash AS session_hash FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires_at>? AND u.verified=1',h,now()).first<Auth>();
+ return q(c.env,"SELECT u.id,u.slot,u.email,u.name,CASE WHEN u.role='admin' AND s.admin_access=1 THEN 'admin' ELSE 'member' END AS role,u.verified,u.must_change_password,u.verification_method,u.login_account_hint,s.csrf,s.hash AS session_hash FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires_at>? AND u.verified=1",h,now()).first<Auth>();
 }
 app.use('*',async(c,next)=>{
  await next();c.header('X-Content-Type-Options','nosniff');c.header('Referrer-Policy','same-origin');c.header('X-Frame-Options','DENY');c.header('Permissions-Policy','camera=(), microphone=(), geolocation=()');c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'");if(!MOCK(c.env))c.header('Strict-Transport-Security','max-age=31536000');
@@ -93,14 +95,15 @@ app.post('/api/register',async c=>{
  return c.json({message:'注册成功，请输入账号登录。'});
 });
 app.post('/api/login-account',async c=>{
- const b=await body(c),login=account(b.account),h=await hash(login);await limit(c,'account-ip:'+ip(c),30);await limit(c,'account:'+h,5);
+ const b=await body(c),login=account(b.account),h=await hash(login),adminMode=b.adminMode===true||typeof b.password==='string'&&b.password.length>0;
+ await limit(c,'account-ip:'+ip(c),30);await limit(c,(adminMode?'account-admin:':'account:')+h,5);
  const u=await q(c.env,'SELECT * FROM users WHERE login_account_hash=? AND verified=1',h).first<User&{password_hash:string;salt:string}>();
  if(!u)return fail(401,'账号或密码不正确');
- if(u.role==='admin'){
-  if(typeof b.password!=='string'||!b.password)return fail(401,'管理员须输入密码');
-  if(b.password.length>128||!equals(await passwordHash(b.password,u.salt,c.env.PASSWORD_PEPPER),u.password_hash))return fail(401,'账号或密码不正确');
+ if(adminMode){
+  if(u.role!=='admin'||typeof b.password!=='string'||!b.password||b.password.length>128||!equals(await passwordHash(b.password,u.salt,c.env.PASSWORD_PEPPER),u.password_hash))return fail(401,'管理员账号或密码不正确');
  }
- await audit(c.env,u.id,'account_login',u.id).run();return createSession(c,u);
+ await audit(c.env,u.id,adminMode?'admin_password_login':'account_login',u.id).run();
+ return createSession(c,u,adminMode);
 });
 app.post('/api/login-link',async c=>{
  const b=await body(c),e=email(b.email);await limit(c,'magic-ip:'+ip(c),20);await limit(c,'magic-email:'+e,5);
@@ -125,7 +128,7 @@ app.post('/api/login',async c=>{
  const ph=await passwordHash(p,u?.salt??'0'.repeat(32),c.env.PASSWORD_PEPPER);if(!u||!equals(ph,u.password_hash))return fail(401,'邮箱或密码错误');
  if(!u.verified)fail(403,'请先验证邮箱');
  await c.env.DB.batch([q(c.env,'DELETE FROM rate_limits WHERE key=?',await hash('login-email:'+e)),audit(c.env,u.id,'login',u.id)]);
- return createSession(c,u);
+ return createSession(c,u,true);
 });
 app.post('/api/forgot',async c=>{
  const b=await body(c),e=email(b.email);await limit(c,'forgot-ip:'+ip(c),10);await limit(c,'forgot-email:'+e,3);

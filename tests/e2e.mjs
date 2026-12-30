@@ -22,7 +22,7 @@ class Client{
  }
 }
 const token=link=>new URLSearchParams(new URL(link).hash.slice(1)).get('token');
-const a=new Client(),b=new Client(),c=new Client(),publicClient=new Client();
+const a=new Client(),ordinaryAdmin=new Client(),b=new Client(),c=new Client(),publicClient=new Client();
 const adminEmail='admin@example.invalid',memberB='b@example.invalid',memberC='c@example.invalid';
 const password='Abcdef';
 const accountA='tankey',accountB='memberB',accountC='memberC';
@@ -39,7 +39,11 @@ try{
  assert.ok(ready,logs);const setupStatus=await publicClient.req('/setup');assert.deepEqual(setupStatus,{initialized:false,mock:true},logs);
  for(const bad of ['Abcde','abcdef','ABCDEF']) await publicClient.req('/setup',{code:'local-setup-change-me',email:adminEmail,name:'管理员',password:bad,account:accountA},400);
  const setup=await publicClient.req('/setup',{code:'local-setup-change-me',email:adminEmail,name:'管理员',password,account:accountA});
- assert.ok(setup.message);await publicClient.req('/login-account',{account:accountA},401);await publicClient.req('/login-account',{account:accountA,password:'WrongA'},401);await a.req('/login-account',{account:accountA,password});
+ assert.ok(setup.message);
+ const normal=await ordinaryAdmin.req('/login-account',{account:accountA});assert.equal(normal.user.role,'member');assert.equal(normal.user.slot,1);assert.match(ordinaryAdmin.cookie,/^oa_session=m[0-9a-f]{64}$/);
+ assert.equal((await ordinaryAdmin.req('/me')).user.role,'member');await ordinaryAdmin.req('/admin/settings',undefined,403);await ordinaryAdmin.req('/admin/invite',{slot:2},403);
+ await publicClient.req('/login-account',{account:accountA,adminMode:true},401);await publicClient.req('/login-account',{account:accountA,password:'WrongA'},401);
+ assert.equal((await a.req('/login-account',{account:accountA,password,adminMode:true})).user.role,'admin');assert.equal((await a.req('/me')).user.role,'admin');
  assert.equal((await publicClient.req('/login-link',{email:adminEmail})).mockLink,undefined);
  await publicClient.req('/setup',{code:'local-setup-change-me',email:'other@example.invalid',name:'其他',password,account:accountA},409);
  const bound=await a.req('/admin/invite',{slot:2,email:memberB});
@@ -50,7 +54,7 @@ try{
  // Complete the new invitation in a real mobile browser, then confirm automatic redirect and member-only login.
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||await bundledChromium.executablePath(),headless:true,args:[...bundledChromium.args.filter(x=>x!=='--disable-web-security'),'--no-sandbox']});
  const invited=await browser.newPage({viewport:{width:390,height:844},isMobile:true});
- await invited.goto(inv.inviteLink);await invited.getByLabel('登录账号',{exact:true}).fill(accountB);await invited.getByLabel('显示姓名').fill('成员乙');await invited.getByLabel('邮箱',{exact:true}).fill(memberB);
+ await invited.goto(inv.inviteLink);await invited.getByText('账号即登录凭据',{exact:false}).waitFor();assert.equal(await invited.getByRole('button',{name:'生成私密账号'}).count(),0);await invited.getByLabel('登录账号',{exact:true}).fill(accountB);await invited.getByLabel('显示姓名').fill('成员乙');await invited.getByLabel('邮箱',{exact:true}).fill(memberB);
  await invited.getByRole('button',{name:'保存并登录'}).click();await invited.waitForURL('**/login?registered=1');
  await invited.getByText('注册成功，请输入账号登录。').waitFor();assert.equal(await invited.locator('input[type=password]').count(),0);
  await invited.evaluate(()=>sessionStorage.setItem('oa-return','/admin'));await invited.getByLabel('登录账号',{exact:true}).fill(accountB);await invited.getByRole('button',{name:'登录',exact:true}).click();
@@ -68,7 +72,7 @@ try{
  console.log('PASS 初始化、邀请邮箱绑定及一次性、账号免密登录、直接创建、第四账号、自定义事项、越权及 CSRF');
  const first=await newActivity('三人通过');await a.req('/activities/'+first+'/calendar?v=1',undefined,409);await publicClient.req('/activities/'+first+'/calendar?v=1',undefined,401);assert.equal((await detail(a,first)).activity.confirmed,0);
  await b.req('/activities/'+first+'/edit',{...payload('越权编辑'),version:1},403);
- const results=await Promise.all([decide(a,first),decide(b,first),decide(c,first)]);
+ const results=await Promise.all([decide(ordinaryAdmin,first),decide(b,first),decide(c,first)]);
  assert.equal(results.length,3);const approved=await detail(a,first);assert.equal(approved.activity.status,'approved');assert.equal(approved.activity.confirmed,3);
  assert.equal(approved.events.filter(e=>e.kind==='approved').length,1);
  const download=await fetch(base+'/activities/'+first+'/calendar?v=1',{headers:{Cookie:a.cookie}});assert.equal(download.status,200);assert.match(download.headers.get('content-type'),/text\/calendar/);assert.match(await download.text(),/SUMMARY:三人通过/);await a.req('/activities/'+first+'/calendar?v=2',undefined,409);await decide(a,first,'confirm',1,409);
@@ -105,7 +109,7 @@ try{
  // Real Chromium UI: login link, dashboard, mobile overflow, create form, detail and admin.
  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,deviceScaleFactor:1});
  page.on('pageerror',e=>console.error('Browser page error:',e.message));page.on('response',async r=>{if(r.url().includes('/api/login-account'))console.log('Browser login status',r.status(),r.status()===200?'':await r.text())});
- await page.goto(origin+'/login');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();await page.getByLabel('登录账号',{exact:true}).fill(accountA);assert.equal(await page.locator('input[type=password]').count(),0);await page.getByRole('button',{name:'切换管理员登录'}).click();await page.getByLabel('管理员密码',{exact:true}).fill(password);
+ await page.goto(origin+'/login');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();await page.getByLabel('登录账号',{exact:true}).fill(accountA);assert.equal(await page.locator('input[type=password]').count(),0);await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByRole('heading',{name:'你好，管理员'}).waitFor();assert.equal(await page.getByRole('link',{name:'管理员设置'}).count(),0);await page.reload();await page.getByRole('heading',{name:'你好，管理员'}).waitFor();assert.equal(await page.getByRole('link',{name:'管理员设置'}).count(),0);await page.goto(origin+'/profile');await page.getByRole('button',{name:'退出登录'}).click();await page.waitForURL(origin+'/');await page.getByLabel('登录账号',{exact:true}).fill(accountA);await page.getByRole('button',{name:'切换管理员登录'}).click();await page.getByLabel('管理员密码',{exact:true}).fill(password);
  await page.getByRole('button',{name:'管理员登录',exact:true}).click();
  try{await page.getByRole('heading',{name:'你好，管理员'}).waitFor({timeout:10000})}catch(e){console.error('Browser login page:',await page.locator('body').innerText());await page.screenshot({path:'/tmp/oa-login-error.png'});throw e}
  for(const path of ['/','/new','/activity/'+first,'/calendar','/history','/profile','/admin']){
@@ -119,6 +123,6 @@ try{
  await page.screenshot({path:'/tmp/oa-mobile-detail.png',fullPage:true});
  await page.setViewportSize({width:1280,height:900});await page.goto(origin+'/');await page.getByRole('heading',{name:'你好，管理员'}).waitFor();await page.screenshot({path:'/tmp/oa-desktop.png',fullPage:true});
  await page.goto(origin+'/profile');await page.getByRole('button',{name:'退出登录'}).click();await page.waitForURL(origin+'/');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();assert.equal(await page.locator('input[type=password]').count(),0);
- console.log('PASS 邀请注册、自动跳转、管理员切换、日历下载、退出首页；密码重置一次性、会话撤销、真实 Chromium 移动端七页无横向溢出、创建及确认');
+ console.log('PASS 邀请注册自设账号、自动跳转、管理员普通身份与权限隔离、管理员切换、日历下载、退出首页；密码重置一次性、会话撤销、真实 Chromium 移动端七页无横向溢出、创建及确认');
 }catch(e){console.error(e);process.exitCode=1}
 finally{await browser?.close();worker?.kill('SIGTERM');await wait(500);await rm(storage,{recursive:true,force:true});}
