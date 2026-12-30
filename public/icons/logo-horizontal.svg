@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100"><g><circle cx="50" cy="50" r="48" fill="#F2F7F3"/>
+<g fill="none" stroke-linecap="round" stroke-width="10">
+<path d="M29 30 Q48 14 69 31" stroke="#234B3E"/>
+<path d="M76 43 Q85 65 61 80" stroke="#3CA69A"/>
+<path d="M45 83 Q17 75 22 47" stroke="#E9A45C"/>
+<path d="M37 52l10 11 20-23" stroke="#234B3E" stroke-linejoin="round" stroke-width="8"/>
+</g><circle cx="50" cy="15" r="8" fill="#234B3E"/><circle cx="86" cy="64" r="8" fill="#3CA69A"/><circle cx="16" cy="64" r="8" fill="#E9A45C"/>
+</g><text x="112" y="61" font-size="37" font-weight="700" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" fill="#234B3E">难聚三人</text></svg>

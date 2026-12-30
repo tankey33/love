@@ -1,0 +1,7 @@
+# Local only. Never copy these values into production.
+APP_ORIGIN=http://localhost:8787
+MOCK_NOTIFICATIONS=true
+SETUP_CODE=local-setup-change-me
+PASSWORD_PEPPER=local-password-pepper-change-me
+ENCRYPTION_KEY=local-encryption-key-change-me-at-least-32
+RESEND_API_KEY=

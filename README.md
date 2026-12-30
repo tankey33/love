@@ -1,78 +1,60 @@
-# Tankey & Monody · 我们的纪念册
+# 难聚三人 OA 预约审批平台 · V1.0
+独立 Cloudflare Worker 项目。仓库 `tankey33/love`，生产分支 `oa`，生产地址 **https://oa.itestv.com**。与 `main` 纪念站、`lottery`、`stock` 完全独立，不使用 GitHub Pages，不共享 D1。
 
-纯静态纪念站，使用 GitHub Pages 发布，Cloudflare Access 保护独立的内容管理后台。不需要前端框架。
+## 当前使用规则
+- 固定一名管理员、两名成员。管理员在后台设置每人的**私密登录账号、姓名、通知邮箱**；登录只输入账号，不必输入密码或邮箱验证码。账号是唯一凭据，建议使用界面的随机生成按钮（160 位随机数），仅当面/通过安全渠道交付。禁止公开注册，DB 席位约束最多三人。登录账号最少 20 位字母数字组合，数据库仅保存哈希与末四位提示。管理员可独立更新姓名、邮箱、轮换账号；更新账号/邮箱会撤销该成员既有会话。
+- **安全取舍（按最终需求调整）**：仅凭账号登录相当于持有访问密钥，而非普通公开用户名。管理员分配账号时可能知道其值，任何获知他人账号者都可冒用身份；这一模式无法密码学保证管理员不冒用成员身份。后端依然严格以当前会话的成员 ID 决定审批，管理员没有代审接口，审计记录每次操作。强烈建议长随机账号、不复用、不公开；泄露立即轮换。如必须做到独立身份认证，使用本人邮箱邀请/一次性邮箱登录链接或密码认证，关闭账号直登后再上线。
+- 管理员通过一次性初始化码建立账号，入口永久关闭。管理员代配邮箱属于人工核验而非实际邮件验证；受邀注册方式仍可通过一次性链接验证邮箱。保留密码与找回密码 API（PBKDF2-HMAC-SHA256 100000 次、独立随机盐及 Secret pepper）、邮箱链接登录作为备用，默认界面不需要密码。直接创建时为密码字段生成不可知的随机值，减少账号管理复杂性。
+- 默认事项：🍚 吃饭、🛁 洗澡、🍻 喝酒；设置页可新增名称与 emoji。活动提交保留当时事项、三人名单、UTC 时间及版本；北京时间展示。无结束时间时，默认开始后即完成。修改所有字段均视为新版本；已通过但未开始可由发起人修改/取消，取消必填理由；终态只可复制。
+- 3 人各自确认；发起人提交不算确认，任何一人拒绝即结束。冲突只提示，不拦截。详情旧版本链接只读，API 拒绝旧版本决策。D1 批处理、唯一键、SQL 触发器保证决策和通知事件原子一致。
+- 统一发件地址由管理员后台设置；默认使用 `MAIL_FROM`。所有活动邮件有同一套预置模板，支持 `{{recipient}}`（接收人姓名）、`{{title}}`、`{{name}}`（活动名）、`{{number}}`、`{{version}}`、`{{creator}}`、`{{time}}`、`{{location}}`、`{{progress}}`、`{{status}}`、`{{actor}}`、`{{reason}}`、`{{link}}`、`{{event}}`。账号邮件使用固定安全模板；通知正文必须保留详情链接和事件号。邮箱与群消息均不携带可执行审批的令牌。
+- Cron 每分钟（UTC）检查过期、完成、提醒、会话/令牌清理和异步通知。默认提前 120 分钟提醒；仅已通过、仍未开始的当前版本发送。每个接收人/渠道按序投递，5 次尝试、指数退避、租约回收、失败任务管理员补发；网络超时后可能产生重复外部消息，凭事件编号辨识。邮件失败不会回滚决定。群机器人默认关闭，未开启不创建群消息任务；停用时跳过未发送任务。
+- 会话有效期 7 天，HttpOnly/Secure/SameSite Strict Cookie、同源校验及 CSRF Token。只保存令牌哈希；邀请 48 小时、验证 24 小时、重置 30 分钟、邮箱登录 15 分钟。登录限流及锁定。没有个人账号的明文配置文件。
 
-## 页面与源码
-
-- `index.html`：共同时间、周年纪念日、往年今日。
-- `photo.html`：自适应照片墙与可分享的大图查看器。
-- `notes.html` / `note.html`：手记目录与文章。
-- `movie.html` / `music.html`：电影、音乐收藏与榜单。
-- `timeline.html`：由真实拍摄日期和手记串起的年表。
-- `assets/css/tokens.css`：日间、夜间主题变量；`base.css`：共享组件；其余 CSS 按页面划分。
-- `assets/js/theme.js`：主题选择与安装离线功能。其余脚本各自管理页面。
-- `photo/`：照片源文件和同名 JSON 资料。公开当前版本也必须脱敏。
-- `blog/posts/`：Markdown 手记；`blog/rendered/` 与 `blog/posts.json` 由构建生成。
-- `scripts/prepare_photos.py`：移除敏感嵌入信息，生成公开图片和三档 WebP 缩略图。
-- `scripts/generate_posts.py`：生成文章与标准 JSON 照片索引。
-- `scripts/build_site.py`：仅组装公开文件，自动生成内容哈希和分享元信息。
-- `admin-worker/`：上传、去重、压缩进度、文章管理；仅部署到独立管理域名。
-
-## 本地预览
-
+## 本地运行
+要求 Node.js 24/npm、支持 Worker 的系统。首次执行：
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r scripts/requirements.txt
-.venv/bin/python scripts/prepare_photos.py
-.venv/bin/python scripts/generate_posts.py
-.venv/bin/python scripts/build_site.py
-.venv/bin/python -m http.server 8765 --bind 127.0.0.1 --directory _site
+npm ci
+cp .dev.vars.example .dev.vars
+npm run db:local
+npm run dev
 ```
-
-打开 `http://127.0.0.1:8765`。每次构建重新生成 `_site/`；不向其中手工编辑内容。
-
-## 新增照片
-
-推荐使用受 Access 保护的管理后台。后台先读取原始照片资料，再压缩和上传；同名 JSON 保留拍摄日期、相机、镜头、光圈、快门等。只有原文件确实含有的信息才会显示。
-
-实况照片须同时提供同名静态图和 MOV/MP4，例如 `IMG_1234.HEIC` 与 `IMG_1234.MOV`。HEIC 会先转换。浏览器的“照片”选择器有时只提供静态图，不能凭空恢复实况视频；可改从“文件”选择成对文件。重复静态图会跳过，后来补传的同名实况视频仍会绑定。
-
-直接将照片放进 `photo/` 也可触发构建，但公开仓库内的原始位置资料同样会公开。提交前先备份，再执行：
-
+浏览器打开 **http://localhost:8787**（必须与 `APP_ORIGIN` 一致）。开发环境默认 mock，不发送真实邮件、群消息。管理员初始化码是本机 .dev.vars 的测试值。邀请/找回等本地 API 返回模拟链接；活动通知只模拟投递并记录，不会连生产服务。
 ```sh
-.venv/bin/python scripts/prepare_photos.py --sanitize-source
+npm run check       # lint / 类型检查 / 单元测试 / 构建
+npm run test:e2e    # 隔离 D1、Wrangler、真实 HTTP、Chromium、390px 检查
+node scripts/icons.mjs
 ```
+端到端测试需要 8787 端口空闲，使用临时 D1 目录，无需云资源；如果已存在 .dev.vars，保持示例的本地 origin/setup code 或临时移开。使用捆绑 Chromium（Linux），其他平台可通过 `CHROMIUM_PATH` 指定浏览器。品牌图标为手写 SVG，PNG、ICO 由 `scripts/icons.mjs` 生成。
 
-此操作只修改当前文件，不清理 Git 历史。JPEG 不重复压缩，允许公开的拍摄资料保存在同名 JSON。
+## 生产部署（首次仅由管理员手动执行）
+1. Cloudflare 账户下新建独立 D1 数据库 `oa-db`（不要复用股票/彩票）。记录 UUID：
+   ```sh
+   npx wrangler login
+   npx wrangler d1 create oa-db
+   ```
+2. GitHub 仓库 Settings → Secrets and variables → Actions：设置 Secrets `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`，变量 `OA_D1_DATABASE_ID`。建议配置受保护环境 `oa-production`；令牌采用仅该 Cloudflare 账户所需的 Workers Scripts、D1、域名绑定权限。禁止使用 Global API Key。
+3. Wrangler 本机配置：`OA_D1_DATABASE_ID=<实际UUID> node scripts/configure-d1.mjs` 将占位值换成真实 UUID。线上 `MOCK_NOTIFICATIONS=false`、`APP_ORIGIN=https://oa.itestv.com`。在 Cloudflare 控制台创建 Worker 或由手动首发建立 Worker 后，配置以下 **Worker Secrets**（此项目不会自行创建云资源）。首次正式发布前应确保密钥已经配置，尚未配置时不得初始化。
+   ```sh
+   npx wrangler secret put SETUP_CODE
+   npx wrangler secret put PASSWORD_PEPPER
+   npx wrangler secret put ENCRYPTION_KEY
+   npx wrangler secret put RESEND_API_KEY
+   ```
+   生成至少 32 字符随机值，初始化码只用一次，保留 pepper 与加密密钥的安全离线备份。不要把 .dev.vars、数据库导出、实际账号或 Webhook 提交 Git。密钥更换需计划（pepper 更换令旧密码不可校验；加密密钥更换须重新配置 Webhook）。
+4. Resend：在独立账户验证发件域名（推荐 itestv.com 或专用子域），按 Resend 控制台添加 SPF/DKIM 等 DNS 记录并确认 verified；创建仅发送权限 API Key。设置 `MAIL_FROM` 为已验证域下地址（默认 oa@itestv.com），上线后后台可统一调整邮件发件地址及显示名称。个人 Gmail/QQ 等不可随意伪造发件地址；若该地址不属于已验证域名，Resend 会拒发。
+5. `itestv.com` 必须在与 Worker 同一 Cloudflare 账户内；确认 `oa.itestv.com` 没有冲突 DNS 或 Pages 绑定。Wrangler 已声明 custom domain 及单 Worker 静态资源；DNS/证书由 Cloudflare 管理，不改 stock/lottery。
+6. 在 Actions 选择 **OA manual deployment**，输入 DEPLOY，手动运行。工作流从 oa 分支检出代码，先运行检查和 E2E，验证 D1 参数，记录 D1 Time Travel 恢复点，再执行迁移与部署。默认分支 main 单独保留同名手动工作流入口（GitHub workflow_dispatch 需要默认分支存在工作流）。未添加自动部署触发。
+7. 打开生产地址，输入 SETUP_CODE、管理员姓名、邮件和随机私密登录账号。关闭初始化后，通过管理员后台创建另外两名成员，分发独立账号；用模拟活动先验证每个身份。
+8. 如需启用企业微信：设置页粘贴官方机器人 URL 或 curl（只解析 URL），保存、发送测试，成功后开启。机器人仅接受官方 HTTPS 地址，禁重定向，密文保存，页面脱敏。禁用不影响邮件。机器人测试只在正式管理员明确操作时真实发送。
 
-位置默认隐藏。仅在明确希望展示的旅行照片旁车文件中设置：
+**Workers 免费版单次请求 CPU 时间限制为 10ms。** PBKDF2 必须真实测量生产运行时 CPU 消耗（本机时间不等同于 Workers CPU）；若超限升级 Workers Paid，不降低迭代数。Cron 投递与 D1 请求也应观察实际额度/错误。生产部署前建议先建隔离测试 Worker 和 D1，验证实际邮件、群消息和微信内置浏览器。
 
-```json
-{"isTravel": true, "shareLocation": true, "city": "旅行城市"}
-```
+## 备份、恢复与回滚
+- 每次手动发布先执行 `npx wrangler d1 time-travel info oa-db --json`，保留恢复点（工作流短期 artifact 只存恢复点信息，不存数据库内容）。定期独立执行 `npx wrangler d1 export oa-db --remote --output backup.sql`，加密保管导出文件，禁止提交到公开仓库。
+- 故障恢复前暂停入口和 Cron/投递，纪录当前状态并导出。先在独立测试库验证恢复，再按已记录恢复书签执行 `npx wrangler d1 time-travel restore oa-db --bookmark <BOOKMARK>`；确认会丢弃恢复点后的修改，重新校对 outbox 以避免通知重复。
+- Worker 代码回滚使用 Cloudflare Versions/Deployments 或 `npx wrangler rollback <VERSION_ID>`；代码回滚不回滚数据库。数据库迁移以向前兼容为主，涉及模式变化须先验证旧版本兼容，再决定恢复数据库或发布修复 migration。不要直接删除生产数据库。
+- 该仓库是公开仓库，源码中仅测试占位信息。线上所有成员信息、令牌、活动与密钥只保存在 D1/Worker Secrets。
 
-即使公开位置，也仅发布到约 `0.1°` 范围。`"hideLocation": true` 始终优先。更多说明见 `PRIVACY.md`。
-
-## 手记与时间线
-
-新增 `blog/posts/文章地址.md`，在头部写 `title`、`date`、`summary`；使用现有文章作为模板。也可通过后台编辑发布。
-
-时间线仅显示已有真实日期记录。新增共同里程碑时编辑 `data/milestones.json`，不要把照片上传日期误写为事件发生日期。
-
-## 发布与缓存
-
-仓库 Settings → Pages → Build and deployment → Source 必须选择 **GitHub Actions**，不要同时使用旧的分支发布，避免未构建源码覆盖处理后的照片墙。电影音乐榜单定时或手动刷新，不阻塞每次照片上传。
-
-推送 main、后台发布或定时更新触发 `.github/workflows/deploy-pages.yml`。工作流安装 Pillow，准备脱敏图片，生成索引和文章，然后把 `_site/` 发布到 Pages。`.git`、后台源码、构建脚本、未脱敏源目录不进入网站制品。
-
-照片 JSON 使用带内容哈希的文件名，CSS/JS 版本由构建内容决定，不再手工改日期。照片索引使用 HTTP 验证缓存，浏览器无需每次完整下载。PWA 只缓存已访问的页面和最近的图片，缓存有数量上限；不预下载整个相册或音频。
-
-## 音乐与浏览器限制
-
-背景曲目来自 `music/white.mp3`，播放器仅在首页显示。点击按钮播放或暂停；进入首页、刷新或从其他页面返回时均不会自动播放。
-
-## 备份与存储
-
-2026-10-19 优化前版本为 `0c3dc89c6ae5019608d941cb028810988f0b34ad`。独立 ZIP、完整 Git bundle 与校验信息保存在本机 `Documents/Codex/backups/`。原始私密备份不应提交回公开仓库。
-
-缩略图仅在构建时生成，不回写 Git，避免继续扩大历史。大规模相册可迁移到私有 R2 桶并使用受控公开域名；迁移需要确定桶、域名和访问策略，已有代码不自动创建付费服务。Git LFS 不是脱敏措施，也不能清理旧提交。
+## 文件布局
+`src/` React + TS · `worker/` Hono API、加密、通知 · `migrations/` 版本化 D1 · `public/icons/` 品牌 SVG 与 PNG · `tests/` 单元/端到端 · `.github/workflows/` CI / 手动发布。

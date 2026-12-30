@@ -1,0 +1,21 @@
+name = "nanju-three-oa"
+main = "worker/index.ts"
+compatibility_date = "2025-10-11"
+workers_dev = false
+routes = [{ pattern = "oa.itestv.com", custom_domain = true }]
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+[[d1_databases]]
+binding = "DB"
+database_name = "oa-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+[triggers]
+crons = ["* * * * *"]
+[vars]
+APP_ORIGIN = "https://oa.itestv.com"
+MAIL_FROM = "难聚三人 <oa@itestv.com>"
+MOCK_NOTIFICATIONS = "false"

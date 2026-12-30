@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import {spawn,execFileSync} from 'node:child_process';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {chromium} from 'playwright';
+import bundledChromium from '@sparticuz/chromium';
+const origin='http://localhost:8787', base=origin+'/api';
+const storage=await mkdtemp(join(tmpdir(),'oa-e2e-'));
+const wrangler=join(process.cwd(),'node_modules/.bin/wrangler');
+const envFile=join(storage,'test.env');await writeFile(envFile,'APP_ORIGIN='+origin+'\nMOCK_NOTIFICATIONS=true\nSETUP_CODE=local-setup-change-me\nPASSWORD_PEPPER=local-test-pepper\nENCRYPTION_KEY=local-test-encryption-key-32-char-min\nRESEND_API_KEY=\n');
+const wait=n=>new Promise(r=>setTimeout(r,n));
+const testEnv={...process.env,WRANGLER_SEND_METRICS:'false'};
+let worker,browser;
+class Client{
+ cookie='';csrf='';
+ async req(path,data,expect=200,extra={}){
+ const r=await fetch(base+path,{method:data===undefined?'GET':'POST',headers:{'X-OA-Request':'1',Origin:origin,...(data===undefined?{}:{'Content-Type':'application/json','X-CSRF-Token':this.csrf}),...(this.cookie?{Cookie:this.cookie}:{}),...extra},...(data===undefined?{}:{body:JSON.stringify(data)})});
+ const text=await r.text();let json;try{json=JSON.parse(text)}catch{throw Error(path+' non-JSON '+text.slice(0,300))}
+ assert.equal(r.status,expect,path+' '+JSON.stringify(json));
+ if(r.headers.get('set-cookie'))this.cookie=r.headers.get('set-cookie').split(';')[0];if(json.csrf)this.csrf=json.csrf;return json;
+ }
+}
+const token=link=>new URLSearchParams(new URL(link).hash.slice(1)).get('token');
+const a=new Client(),b=new Client(),c=new Client(),publicClient=new Client();
+const adminEmail='admin@example.invalid',memberB='b@example.invalid',memberC='c@example.invalid';
+const password='local-only-passphrase-123';
+const accountA='AdminTestAccount-1234567890',accountB='MemberBTestAccount-1234567890',accountC='MemberCTestAccount-1234567890';
+async function magic(client,email){const r=await publicClient.req('/login-link',{email});await client.req('/magic',{token:token(r.mockLink)});return r;}
+function payload(name,opts={}){return {name,category:'吃饭',start_at:Date.now()+3600000,end_at:Date.now()+7200000,location:'本地测试地点',budget:100,budget_type:'person',notes:'模拟活动',...opts}}
+const decide=(client,id,decision='confirm',version=1,expect=200)=>client.req('/activities/'+id+'/decision',{decision,version},expect);
+const detail=(client,id)=>client.req('/activities/'+id);
+async function newActivity(name,opts={}){return (await a.req('/activities',payload(name,opts),201)).id}
+try{
+ execFileSync(wrangler,['d1','migrations','apply','oa-db','--config','wrangler.local.toml','--local','--persist-to',storage],{stdio:'inherit',env:testEnv});
+ worker=spawn(wrangler,['dev','--config','wrangler.local.toml','--local','--ip','127.0.0.1','--port','8787','--persist-to',storage,'--env-file',envFile],{env:testEnv,stdio:['ignore','pipe','pipe']});
+ let logs='';worker.stdout.on('data',d=>logs+=d);worker.stderr.on('data',d=>logs+=d);
+ let ready=false;for(let i=0;i<100;i++){try{const r=await fetch(base+'/setup');if(r.ok){ready=true;break}}catch{}await wait(200)}
+ assert.ok(ready,logs);const setupStatus=await publicClient.req('/setup');assert.deepEqual(setupStatus,{initialized:false,mock:true},logs);
+ const setup=await publicClient.req('/setup',{code:'local-setup-change-me',email:adminEmail,name:'管理员',password,account:accountA});
+ assert.ok(setup.message);await a.req('/login-account',{account:accountA});
+ await publicClient.req('/setup',{code:'local-setup-change-me',email:'other@example.invalid',name:'其他',password,account:accountA},409);
+ const inv=await a.req('/admin/invite',{slot:2,email:memberB});
+ await publicClient.req('/register',{token:token(inv.mockLink),name:'成员乙',password,account:accountB});
+ await publicClient.req('/register',{token:token(inv.mockLink),name:'重复',password,account:accountB},400);
+ await a.req('/admin/provision',{slot:3,email:memberC,name:'成员丙',account:accountC,attested:true});
+ await b.req('/login-account',{account:accountB});await c.req('/login-account',{account:accountC});const m=await magic(c,memberC);
+ await publicClient.req('/magic',{token:token(m.mockLink)},400);
+ await a.req('/admin/provision',{slot:3,email:'fourth@example.invalid',name:'第四人',account:'FourthTestAccount-1234567890',attested:true},409);
+ await a.req('/admin/invite',{slot:4,email:'fourth@example.invalid'},400);
+ assert.equal((await a.req('/members')).members.length,3);
+ assert.deepEqual((await a.req('/categories')).categories.map(x=>x.name),['吃饭','洗澡','喝酒']);await a.req('/admin/categories',{name:'唱歌',icon:'🎤'});await b.req('/admin/categories',{name:'旅行',icon:'🚗'},403);assert.equal((await a.req('/categories')).categories.length,4);
+ await b.req('/admin/settings',undefined,403);await publicClient.req('/activities',undefined,401);
+ await a.req('/activities',payload('跨站'),403,{Origin:'https://evil.test'});await a.req('/activities',payload('缺 CSRF'),403,{'X-CSRF-Token':'invalid'});
+ console.log('PASS 初始化、邀请邮箱绑定及一次性、账号免密登录、直接创建、第四账号、自定义事项、越权及 CSRF');
+ const first=await newActivity('三人通过');assert.equal((await detail(a,first)).activity.confirmed,0);
+ await b.req('/activities/'+first+'/edit',{...payload('越权编辑'),version:1},403);
+ const results=await Promise.all([decide(a,first),decide(b,first),decide(c,first)]);
+ assert.equal(results.length,3);const approved=await detail(a,first);assert.equal(approved.activity.status,'approved');assert.equal(approved.activity.confirmed,3);
+ assert.equal(approved.events.filter(e=>e.kind==='approved').length,1);await decide(a,first,'confirm',1,409);
+ const reject=await newActivity('拒绝');await decide(b,reject,'reject');assert.equal((await detail(a,reject)).activity.status,'rejected');await decide(c,reject,'confirm',1,409);
+ await a.req('/activities/'+reject+'/edit',{...payload('不能修改'),version:1},409);
+ const edit=await newActivity('改期');await decide(a,edit);await a.req('/activities/'+edit+'/edit',{...payload('新版本'),version:1});
+ await decide(b,edit,'confirm',1,409);assert.equal((await detail(a,edit)).activity.confirmed,0);await decide(b,edit,'confirm',2);
+ const duplicate=await newActivity('重复并发');const duo=await Promise.allSettled([decide(a,duplicate),decide(a,duplicate)]);assert.equal(duo.filter(x=>x.status==='fulfilled').length,1);assert.equal((await detail(a,duplicate)).activity.confirmed,1);
+ const cancel=await newActivity('取消');await a.req('/activities/'+cancel+'/cancel',{version:1,reason:'测试原因'});assert.equal((await detail(a,cancel)).activity.status,'cancelled');
+ const expire=await newActivity('过期',{deadline:Date.now()+1800});await wait(2100);assert.equal((await detail(a,expire)).activity.status,'expired');await decide(a,expire,'confirm',1,409);
+ let jobs=(await a.req('/admin/outbox')).jobs;assert.equal(jobs.filter(j=>j.channel==='wechat').length,0);
+ console.log('PASS 全员通过、并发、重复、拒绝、改期版本、取消、过期、群关闭');
+ await a.req('/admin/webhook',{action:'save',webhook:'https://evil.test/cgi-bin/webhook/send?key=abcdefgh'},400);
+ await a.req('/admin/webhook',{action:'save',webhook:'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=mock-key-123'});
+ await a.req('/admin/webhook',{action:'enable'},409);
+ await a.req('/admin/webhook',{action:'test'});await a.req('/admin/webhook',{action:'enable'});
+ const wx=await newActivity('群通知');await decide(a,wx);await decide(b,wx);await decide(c,wx);
+ const ev=(await detail(a,wx)).events;assert.equal(ev.filter(e=>e.kind==='confirmed').length,3);assert.equal(ev.filter(e=>e.kind==='approved').length,1);
+ jobs=(await a.req('/admin/outbox')).jobs;const wxJobs=jobs.filter(j=>j.channel==='wechat'&&ev.some(e=>e.id===j.event_id));assert.equal(wxJobs.length,5);
+ await a.req('/admin/mock-run',{fail:true});jobs=(await a.req('/admin/outbox')).jobs;
+ assert.ok(jobs.some(j=>j.attempts===1&&j.state==='pending'&&j.last_error==='mock failure'&&j.next_at>Date.now()));
+ assert.equal((await detail(a,wx)).activity.status,'approved');
+ for(let i=0;i<4;i++)await a.req('/admin/mock-run',{fail:true,retryNow:true});
+ jobs=(await a.req('/admin/outbox')).jobs;const failed=jobs.find(j=>j.state==='failed');assert.ok(failed);
+ await a.req('/admin/outbox/'+failed.id+'/retry',{});await a.req('/admin/mock-run',{retryNow:true});
+ assert.ok((await a.req('/admin/outbox')).logs.some(j=>j.result==='sent'));
+ await a.req('/admin/webhook',{action:'disable'});const disabled=await newActivity('停用');const de=(await detail(a,disabled)).events;assert.equal((await a.req('/admin/outbox')).jobs.filter(j=>j.channel==='wechat'&&de.some(e=>e.id===j.event_id)).length,0);
+ await a.req('/admin/mail',{sender_email:'oa@example.invalid',sender_name:'难聚三人',subject:'{{title}} · {{name}}',template:'{{link}} {{event}}'});
+ assert.equal((await a.req('/admin/settings')).mail_sender_email,'oa@example.invalid');
+ console.log('PASS Webhook 校验、测试启用、三次确认及独立终态、失败退避重试补发、停用、邮件模板');
+ assert.ok((await a.req('/activities/conflicts',payload('冲突核查'))).conflicts.length>0);
+ const reminder=(await detail(a,first)).events;assert.ok(reminder.some(e=>e.kind==='reminder'));
+ const forgot=await publicClient.req('/forgot',{email:memberB});await publicClient.req('/reset',{token:token(forgot.mockLink),password:'new-local-password-123'});await publicClient.req('/reset',{token:token(forgot.mockLink),password:'new-local-password-123'},400);await b.req('/activities',undefined,401);
+ // Real Chromium UI: login link, dashboard, mobile overflow, create form, detail and admin.
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||await bundledChromium.executablePath(),headless:true,args:[...bundledChromium.args.filter(x=>x!=='--disable-web-security'),'--no-sandbox']});
+ const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,deviceScaleFactor:1});
+ page.on('pageerror',e=>console.error('Browser page error:',e.message));page.on('response',async r=>{if(r.url().includes('/api/login-account'))console.log('Browser login status',r.status(),r.status()===200?'':await r.text())});
+ await page.goto(origin+'/login');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();await page.getByLabel('登录账号',{exact:true}).fill(accountA);
+ await page.getByRole('button',{name:'登录',exact:true}).click();
+ try{await page.getByRole('heading',{name:'你好，管理员'}).waitFor({timeout:10000})}catch(e){console.error('Browser login page:',await page.locator('body').innerText());await page.screenshot({path:'/tmp/oa-login-error.png'});throw e}
+ for(const path of ['/','/new','/activity/'+first,'/calendar','/history','/profile','/admin']){
+  await page.goto(origin+path);await page.locator('.main h1').waitFor();await page.waitForTimeout(150);
+  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1);
+  assert.equal(overflow,false,'mobile overflow '+path);
+ }
+ await page.goto(origin+'/new');await page.getByLabel('活动名称').fill('浏览器端到端');await page.getByLabel('开始时间（北京时间）').fill(new Date(Date.now()+48*3600000).toISOString().slice(0,16));await page.getByLabel('地点',{exact:true}).fill('浏览器测试地点');await page.getByRole('button',{name:'提交申请'}).click();
+ await page.getByRole('heading',{name:'审批详情'}).waitFor();await page.getByRole('button',{name:'确认参加'}).click();await page.getByText('已确认',{exact:true}).waitFor();
+ await page.screenshot({path:'/tmp/oa-mobile-detail.png',fullPage:true});
+ await page.setViewportSize({width:1280,height:900});await page.goto(origin+'/');await page.getByRole('heading',{name:'你好，管理员'}).waitFor();await page.screenshot({path:'/tmp/oa-desktop.png',fullPage:true});
+ console.log('PASS 密码重置一次性、会话撤销、真实 Chromium 移动端七页无横向溢出、创建及确认');
+}catch(e){console.error(e);process.exitCode=1}
+finally{await browser?.close();worker?.kill('SIGTERM');await wait(500);await rm(storage,{recursive:true,force:true});}

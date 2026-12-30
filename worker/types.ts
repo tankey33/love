@@ -1,0 +1,13 @@
+export type Env = { DB:D1Database; ASSETS:Fetcher; APP_ORIGIN:string; MAIL_FROM:string; MOCK_NOTIFICATIONS?:string; MOCK_FAIL?:string; RESEND_API_KEY?:string; SETUP_CODE?:string; PASSWORD_PEPPER:string; ENCRYPTION_KEY:string };
+export type User = {id:string;slot:number;email:string;name:string;role:'admin'|'member';verified:number;must_change_password?:number;verification_method?:string;login_account_hint?:string|null};
+export type Auth = User & {csrf:string; session_hash:string};
+export type Activity = {id:string;number:string;creator_id:string;creator_name:string;version:number;status:string;category:string;name:string;start_at:number;end_at:number|null;location:string;budget:number|null;budget_type:string|null;notes:string;deadline:number;confirmed:number;cancel_reason:string|null;created_at:number;updated_at:number};
+export type Settings = {initialized:number;reminder_minutes:number;webhook_cipher:string|null;webhook_tested:number;webhook_enabled:number;mail_sender_email:string|null;mail_sender_name:string;mail_subject:string;mail_body:string};
+export type AppEnv={Bindings:Env; Variables:{auth:Auth}};
+export const MOCK=(env:Env)=>env.MOCK_NOTIFICATIONS==='true' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(env.APP_ORIGIN);
+export const q=(env:Env,sql:string,...args:(string|number|null)[])=>env.DB.prepare(sql).bind(...args);
+export const now=()=>Date.now();
+export const DAY=86400000;
+export const MIN=60000;
+export const fmt=(n:number)=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'}).format(n);
+export const statusText:Record<string,string>={pending:'待审批',reviewing:'审批中',approved:'已通过',rejected:'未通过',expired:'已过期',completed:'已完成',cancelled:'已取消'};
