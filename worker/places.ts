@@ -32,15 +32,29 @@ export async function searchPlaces(key:string,keyword:string,city:string,request
  let failure='网络请求失败';
  for(let attempt=0;attempt<2;attempt++){
   let res:Response;
-  try{res=await request(url,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{accept:'application/json'}})}
-  catch(e){console.warn('AMap request failed',e instanceof TypeError?'TypeError':e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'Timeout':'NetworkError');failure=e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'请求超时':'网络连接失败';continue}
-  if(res.status>=300&&res.status<400){console.warn('AMap redirect rejected',res.status);failure='服务异常跳转';break}
-  if(!res.ok){failure='HTTP '+res.status;if(res.status>=500||res.status===429)continue;break}
+  try{
+   res=await request(url,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{accept:'application/json'}});
+   // Some AMap edges redirect the HTTPS endpoint. Follow only a same-host HTTPS redirect;
+   // never forward the API key to another host.
+   if(res.status>=300&&res.status<400){
+    const location=res.headers.get('location');
+    if(!location){failure='地图服务返回无地址的跳转';break}
+    const target=new URL(location,url);
+    if(target.protocol!=='https:'||target.hostname!==url.hostname){failure='地图服务返回不安全的跳转';break}
+    target.search=url.search;
+    res=await request(target,{redirect:'error',signal:AbortSignal.timeout(12000),headers:{accept:'application/json'}});
+   }
+  }catch(e){
+   console.warn('AMap request failed',e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'Timeout':'NetworkError');
+   failure=e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'请求超时':'网络连接失败';
+   continue;
+  }
+  if(!res.ok){failure='HTTP '+res.status;console.warn('AMap HTTP error',res.status);if(res.status>=500||res.status===429)continue;break}
   let data:unknown;
   try{data=await res.json()}catch{failure='响应不是有效 JSON';continue}
   return normalizePlaces(data);
  }
- throw new Error('无法连接高德地图（'+failure+'），请稍后重试或手动填写地点');
+ throw new Error('高德地图搜索失败：'+failure+'。请检查 Worker 的 AMAP_WEB_SERVICE_KEY 是否为 Web 服务 Key、是否启用 IP 白名单限制，或稍后重试；也可手动填写地点。');
 }
 export function mockPlaces(keyword:string,city:string):Place[]{
  if(keyword==='无结果测试')return [];

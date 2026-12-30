@@ -55,3 +55,35 @@ button,.button{min-height:44px;line-height:1.4;gap:6px;max-width:100%}
 .detail-actions>.form-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0}
 .detail-actions>.form-actions>*{width:100%;min-width:0;white-space:normal;min-height:44px}
 .detail-actions>.button{width:100%;margin:0;min-height:44px}
+
+
+/* Final layout normalization: prevent adjacent action rows from visually touching. */
+:root{--action-row-gap:14px;--action-control-gap:12px}
+.detail-actions{display:flex;flex-direction:column;align-items:stretch;gap:var(--action-row-gap);margin-top:22px}
+.detail-actions>.form-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--action-control-gap);margin:0;padding:0}
+.detail-actions>.form-actions>*,
+.detail-actions>.button{box-sizing:border-box;display:flex;align-items:center;justify-content:center;min-width:0;min-height:46px;width:100%;margin:0;white-space:normal;line-height:1.45}
+.detail-actions>.button{margin-top:0}
+.action-box{margin-top:18px;display:grid;gap:14px}
+.action-box .form-actions{display:flex;gap:12px;margin:0}
+.form-actions{align-items:stretch;row-gap:12px}
+.form-actions>*{min-height:44px}
+.place-picker{gap:10px}
+.place-search-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:stretch}
+.place-search-row button{min-width:84px;min-height:46px;padding-inline:20px}
+.place-results{margin-top:2px}
+.place-results button{min-height:56px;padding:13px 14px}
+@media(max-width:768px){
+ .detail-actions{gap:14px;margin-top:18px}
+ .detail-actions>.form-actions{gap:10px}
+ .detail-actions>.form-actions>*,
+ .detail-actions>.button{min-height:46px}
+ .action-box{margin-top:16px;gap:12px}
+ .place-search-row{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+ .place-search-row button{min-width:76px;padding-inline:14px}
+}
+@media(max-width:360px){
+ .detail-actions>.form-actions{grid-template-columns:1fr}
+ .place-search-row{grid-template-columns:minmax(0,1fr)}
+ .place-search-row button{width:100%}
+}
