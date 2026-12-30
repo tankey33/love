@@ -5,9 +5,9 @@ export function normalizePlaces(data:unknown):Place[]{
  const d=data as {status?:unknown;infocode?:unknown;pois?:unknown};
  if(String(d.status)!=='1'){
   const code=typeof d.infocode==='string'?d.infocode:'';
-  if(['10001','10002','10005','10007','10008','10009','10012','10013','10014','10015','10016','10097'].includes(code))throw new Error('高德地图授权或服务权限异常，请管理员检查 Web 服务 Key 配置');
-  if(['10003','10004','10010','10019','10020','10021','10044'].includes(code))throw new Error('高德地图查询额度或频率受限，请稍后重试');
-  throw new Error('高德地图查询失败，请重试或手动填写地点');
+  if(['10001','10002','10005','10007','10008','10009','10012','10013','10014','10015','10016','10097'].includes(code))throw new Error('高德地图授权或服务权限异常，请管理员检查 Web 服务 Key 配置（'+code+'）');
+  if(['10003','10004','10010','10019','10020','10021','10044'].includes(code))throw new Error('高德地图查询额度或频率受限，请稍后重试（'+code+'）');
+  throw new Error('高德地图查询失败（'+(/^[0-9]{5}$/.test(code)?code:'未知错误')+'），请重试或手动填写地点');
  }
  if(!Array.isArray(d.pois))return [];
  const places:Place[]=[];const seen=new Set<string>();
@@ -24,12 +24,20 @@ export function normalizePlaces(data:unknown):Place[]{
  }
  return places;
 }
-export async function searchPlaces(key:string,keyword:string,city:string,request:typeof fetch=fetch){
+export async function searchPlaces(key:string,keyword:string,city:string,request:typeof fetch=(input,init)=>fetch(String(input),init)){
  const url=new URL('https://restapi.amap.com/v3/place/text');
  url.search=new URLSearchParams({key,keywords:keyword,city,citylimit:city?'true':'false',offset:'12',page:'1',extensions:'base',output:'JSON'}).toString();
- let data:unknown;
- try{const res=await request(url,{redirect:'error',signal:AbortSignal.timeout(8000)});if(!res.ok)throw new Error();data=await res.json()}catch{throw new Error('无法连接高德地图，请稍后重试或手动填写地点')}
- return normalizePlaces(data);
+ let failure='网络请求失败';
+ for(let attempt=0;attempt<2;attempt++){
+  let res:Response;
+  try{res=await request(url,{redirect:'error',signal:AbortSignal.timeout(12000),headers:{accept:'application/json'}})}
+  catch(e){failure=e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'请求超时':'网络连接失败';continue}
+  if(!res.ok){failure='HTTP '+res.status;if(res.status>=500||res.status===429)continue;break}
+  let data:unknown;
+  try{data=await res.json()}catch{failure='响应不是有效 JSON';continue}
+  return normalizePlaces(data);
+ }
+ throw new Error('无法连接高德地图（'+failure+'），请稍后重试或手动填写地点');
 }
 export function mockPlaces(keyword:string,city:string):Place[]{
  if(keyword==='无结果测试')return [];
