@@ -2,7 +2,8 @@
 // protocol, authentication and MIME can be tested without real email/network.
 export type SmtpSecurity='tls'|'starttls';
 export type SmtpConfig={host:string;port:number;security:SmtpSecurity;user:string;password:string;sender:string;name:string};
-export type SmtpMail={to:string;subject:string;text:string;html?:string;idempotency?:string};
+export type CalendarAttachment={filename:'nanju-three.ics';content:string};
+export type SmtpMail={to:string;subject:string;text:string;html?:string;idempotency?:string;calendarAttachment?:CalendarAttachment};
 type SocketLike={
  readable:ReadableStream<Uint8Array>; writable:WritableStream<Uint8Array>;
  opened:Promise<unknown>; closed:Promise<unknown>; close:()=>Promise<void>;
@@ -39,9 +40,11 @@ export function mimeMessage(cfg:SmtpConfig,mail:SmtpMail){
  const mid=(mail.idempotency&&/^[A-Za-z0-9_-]{1,100}$/.test(mail.idempotency)?mail.idempotency:crypto.randomUUID())+'@oa.itestv.com';
  const headers=['From: '+encodedHeader(cfg.name)+' <'+sender+'>','To: <'+recipient+'>','Subject: '+encodedHeader(mail.subject),'Date: '+new Date().toUTCString().replace('GMT','+0000'),'Message-ID: <'+mid+'>','MIME-Version: 1.0'];
  const textPart='Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n'+base64Lines(mail.text);
- if(!mail.html)return headers.join('\r\n')+'\r\n'+textPart+'\r\n';
  const boundary='oa_'+crypto.randomUUID().replaceAll('-','');
- return [...headers,'Content-Type: multipart/alternative; boundary="'+boundary+'"','','--'+boundary,textPart,'--'+boundary,'Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',base64Lines(mail.html),'--'+boundary+'--',''].join('\r\n');
+ const body=mail.html?['Content-Type: multipart/alternative; boundary="'+boundary+'"','','--'+boundary,textPart,'--'+boundary,'Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',base64Lines(mail.html),'--'+boundary+'--'].join('\r\n'):textPart;
+ if(!mail.calendarAttachment)return [...headers,body,''].join('\r\n');
+ const mixed='oa_'+crypto.randomUUID().replaceAll('-','');
+ return [...headers,'Content-Type: multipart/mixed; boundary="'+mixed+'"','','--'+mixed,body,'--'+mixed,'Content-Type: text/calendar; charset=UTF-8; method=PUBLISH; name="nanju-three.ics"','Content-Transfer-Encoding: base64','Content-Disposition: attachment; filename="nanju-three.ics"','',base64Lines(mail.calendarAttachment.content),'--'+mixed+'--',''].join('\r\n');
 }
 class ReplyReader {
  private buffer='';private decoder=new TextDecoder();

@@ -1,3 +1,5 @@
+import {defaultPreferences,type Preferences} from '../shared/preferences';
+import {monthStart} from '../shared/rankings';
 import {Hono} from 'hono';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import type {Context} from 'hono';
@@ -148,7 +150,7 @@ app.get('/api/me',async c=>{const u=await loadSession(c);if(!u)return c.json({er
 // All remaining API routes require a verified session. Never trust an actor supplied by the client.
 app.use('/api/*',async(c,next)=>{const u=await loadSession(c);if(!u)return fail(401,'会话已过期，请重新登录');c.set('auth',u);if(u.must_change_password&&!['/api/password','/api/logout'].includes(c.req.path))fail(403,'首次登录须自行修改初始密码');if(!['GET','HEAD'].includes(c.req.method)&&!equals(c.req.header('x-csrf-token')??'',u.csrf))fail(403,'安全校验失败，请刷新页面');await next()});
 app.post('/api/logout',async c=>{await q(c.env,'DELETE FROM sessions WHERE hash=?',auth(c).session_hash).run();deleteCookie(c,'oa_session',{path:'/',secure:true,httpOnly:true,sameSite:'Strict'});return c.json({ok:true})});
-app.get('/api/members',async c=>c.json({members:(await q(c.env,'SELECT id,slot,name,email,role,verified,must_change_password,verification_method,login_account_hint FROM users ORDER BY slot').all<User>()).results}));
+app.get('/api/members',async c=>{admin(c);return c.json({members:(await q(c.env,'SELECT id,slot,name,email,role,verified,must_change_password,verification_method,login_account_hint FROM users ORDER BY slot').all<User>()).results})});
 app.post('/api/profile',async c=>{const b=await body(c),u=auth(c),name=str(b.name,'姓名',40);await c.env.DB.batch([q(c.env,'UPDATE users SET name=? WHERE id=?',name,u.id),audit(c.env,u.id,'profile',u.id)]);return c.json({ok:true})});
 app.post('/api/password',async c=>{
  const b=await body(c),u=auth(c);await limit(c,'password:'+u.id,5);const p=typeof b.current==='string'&&b.current.length<=128?b.current:fail(400,'当前密码格式不正确'),next=pwd(b.password);
@@ -205,24 +207,53 @@ app.get('/api/locations/search',async c=>{
  if(!c.env.AMAP_WEB_SERVICE_KEY)return fail(503,'地图搜索尚未配置，请管理员添加 AMAP_WEB_SERVICE_KEY；仍可手动填写地点');
  try{return c.json({places:await searchPlaces(c.env.AMAP_WEB_SERVICE_KEY,keyword,city),mock:false})}catch(e){return fail(503,(e as Error).message)}
 });
+const emoji=(v:unknown)=>{const icon=str(v??'','Emoji 图标',16,0);if(icon&&(!/\p{Extended_Pictographic}/u.test(icon)||/[a-zA-Z\u4e00-\u9fff\r\n]/.test(icon)))return fail(400,'请选择有效 Emoji 或留空');return icon};
 app.get('/api/categories',async c=>c.json({categories:(await q(c.env,'SELECT id,name,icon FROM categories ORDER BY id').all()).results}));
-app.post('/api/admin/categories',async c=>{admin(c);const b=await body(c),name=str(b.name,'事项名称',20),icon=str(b.icon,'emoji',16);if(!/\p{Extended_Pictographic}/u.test(icon)||/[a-zA-Z\u4e00-\u9fff]/.test(icon))fail(400,'请输入 emoji 图标');try{await c.env.DB.batch([q(c.env,'INSERT INTO categories(name,icon,created_at) VALUES(?,?,?)',name,icon,now()),audit(c.env,auth(c).id,'category_added',name)]);}catch{return fail(409,'事项名称已经存在')}return c.json({ok:true})});
-async function fields(env:Env,b:Record<string,unknown>,preservedDeadline?:number){
+app.post('/api/admin/categories',async c=>{admin(c);const b=await body(c),name=str(b.name,'事项名称',20),icon=emoji(b.icon);try{await c.env.DB.batch([q(c.env,'INSERT INTO categories(name,icon,created_at) VALUES(?,?,?)',name,icon,now()),audit(c.env,auth(c).id,'category_added',name)]);}catch{return fail(409,'事项名称已经存在')}return c.json({ok:true})});
+app.post('/api/admin/categories/:id',async c=>{
+ admin(c);const id=integer(Number(c.req.param('id')),'事项编号',1,1000000),b=await body(c),name=str(b.name,'事项名称',20),icon=emoji(b.icon);
+ if(!await q(c.env,'SELECT id FROM categories WHERE id=?',id).first())fail(404,'事项不存在');
+ try{await c.env.DB.batch([q(c.env,'UPDATE categories SET name=?,icon=? WHERE id=?',name,icon,id),audit(c.env,auth(c).id,'category_updated',String(id))]);}catch{return fail(409,'事项名称已经存在')}
+ return c.json({ok:true});
+});
+async function preferences(env:Env){return await q(env,'SELECT default_category_id,default_city,default_budget_type,default_budget,default_duration_minutes,default_deadline_minutes,default_edit_mode FROM settings WHERE id=1').first<Preferences>()??defaultPreferences}
+app.get('/api/preferences',async c=>c.json(await preferences(c.env)));
+app.post('/api/admin/preferences',async c=>{
+ admin(c);const b=await body(c),id=integer(b.default_category_id,'默认事项',1,1000000);
+ if(!await q(c.env,'SELECT id FROM categories WHERE id=?',id).first())fail(400,'请选择有效事项');
+ const city=str(b.default_city,'默认城市',40,0),duration=integer(b.default_duration_minutes,'默认时长',0,10080),deadline=integer(b.default_deadline_minutes,'默认截止提前分钟',0,10080);
+ const budget=b.default_budget===null?null:typeof b.default_budget==='number'&&Number.isFinite(b.default_budget)&&b.default_budget>=0&&b.default_budget<=10000000?b.default_budget:fail(400,'默认预算不正确');
+ if(b.default_budget_type!=='person'&&b.default_budget_type!=='total')return fail(400,'预算类型无效');
+ if(b.default_edit_mode!=='reapprove'&&b.default_edit_mode!=='notify')return fail(400,'修改方式无效');
+ await c.env.DB.batch([q(c.env,'UPDATE settings SET default_category_id=?,default_city=?,default_budget_type=?,default_budget=?,default_duration_minutes=?,default_deadline_minutes=?,default_edit_mode=? WHERE id=1',id,city,b.default_budget_type,budget,duration,deadline,b.default_edit_mode),audit(c.env,auth(c).id,'preferences_updated',null)]);
+ return c.json({ok:true});
+});
+app.get('/api/rankings',async c=>{
+ const period=c.req.query('period')??'month';if(period!=='month'&&period!=='all')return fail(400,'统计范围无效');
+ const since=period==='month'?monthStart(now()):0;
+ const members=(await q(c.env,`SELECT u.id,u.name,u.slot,
+  (SELECT count(*) FROM decisions d WHERE d.user_id=u.id AND d.decision='confirm' AND d.created_at>=?) AS confirmed,
+  (SELECT count(*) FROM decisions d WHERE d.user_id=u.id AND d.decision='reject' AND d.created_at>=?) AS rejected,
+  (SELECT count(*) FROM activities a WHERE a.creator_id=u.id AND a.created_at>=?) AS initiated
+  FROM users u WHERE u.verified=1 ORDER BY u.slot`,since,since,since).all()).results;
+ return c.json({period,since,members});
+});
+async function fields(env:Env,b:Record<string,unknown>,preservedDeadline?:number,original?:Activity){
  const category=str(b.category,'事项',20),cat=await q(env,'SELECT name,icon FROM categories WHERE name=?',category).first<{name:string;icon:string}>();
- if(!cat)return fail(400,'请选择有效事项');
+ const icon=b.category_icon===undefined?(original?.category===category?original.category_icon??'':cat?.icon??''):emoji(b.category_icon);
  const t=now(),start=integer(b.start_at,'开始时间',t+1,4102444800000),end=b.end_at==null?null:integer(b.end_at,'结束时间',start+1,4102444800000),deadline=b.deadline==null?start:integer(b.deadline,'确认截止',b.deadline===preservedDeadline?Math.min(t+1,preservedDeadline!):t+1,start);
  const budget=b.budget==null?null:typeof b.budget==='number'&&Number.isFinite(b.budget)&&b.budget>=0&&b.budget<=10000000?b.budget:fail(400,'预算不正确');
  const budgetType=budget===null?null:(b.budget_type==='person'||b.budget_type==='total'?b.budget_type:fail(400,'请选择预算类型'));
  const address=str(b.location_address??'','地点地址',240,0),poi=b.location_poi_id==null?null:str(b.location_poi_id,'地点编号',100);
  const lng=b.location_lng??null,lat=b.location_lat??null;
  if((lng!==null||lat!==null||poi!==null)&&(!coordinatesValid(lng,lat)||!poi))return fail(400,'地点坐标不正确，请重新选择');
- return {address,poi,lng:lng as number|null,lat:lat as number|null,category:'自定义',label:cat.name,icon:cat.icon,name:str(b.name,'活动名称',80),start,end,location:str(b.location,'地点',160),budget,budgetType,notes:b.notes==null?'':str(b.notes,'备注',1000,0),deadline};
+ return {address,poi,lng:lng as number|null,lat:lat as number|null,category:'自定义',label:category,icon,name:str(b.name,'活动名称',80),start,end,location:str(b.location,'地点',160),budget,budgetType,notes:b.notes==null?'':str(b.notes,'备注',1000,0),deadline};
 }
 async function getActivity(c:C,id:string){const a=await q(c.env,'SELECT a.* FROM activity_current a JOIN participants p ON p.activity_id=a.id WHERE a.id=? AND p.user_id=?',id,auth(c).id).first<Activity>();if(!a)return fail(404,'活动不存在');return a}
 async function conflicts(env:Env,start:number,end:number|null,id=''){return (await q(env,"SELECT id,name,start_at,end_at FROM activity_current WHERE status='approved' AND id<>? AND start_at<=? AND coalesce(end_at,start_at)>=?",id,end??start,start).all()).results}
 async function expire(env:Env){const t=now();await env.DB.batch([q(env,"UPDATE activities SET status='expired',updated_at=? WHERE status IN('pending','reviewing') AND id IN(SELECT id FROM activity_current WHERE deadline<=?)",t,t),q(env,"UPDATE activities SET status='completed',updated_at=? WHERE status='approved' AND id IN(SELECT id FROM activity_current WHERE coalesce(end_at,start_at)<=?)",t,t)])}
 app.get('/api/activities',async c=>{await expire(c.env);return c.json({activities:(await q(c.env,`SELECT a.*,d.decision AS my_decision FROM activity_current a JOIN participants p ON p.activity_id=a.id LEFT JOIN decisions d ON d.activity_id=a.id AND d.version=a.approval_version AND d.user_id=p.user_id WHERE p.user_id=? ORDER BY a.start_at DESC`,auth(c).id).all()).results})});
-app.post('/api/activities/conflicts',async c=>{const b=await body(c),f=await fields(c.env,b);return c.json({conflicts:await conflicts(c.env,f.start,f.end,typeof b.id==='string'?b.id:'')})});
+app.post('/api/activities/conflicts',async c=>{const b=await body(c),original=typeof b.id==='string'?await getActivity(c,b.id):undefined,f=await fields(c.env,b,undefined,original);return c.json({conflicts:await conflicts(c.env,f.start,f.end,typeof b.id==='string'?b.id:'')})});
 app.post('/api/activities',async c=>{
  const f=await fields(c.env,await body(c)),u=auth(c),t=now(),id=crypto.randomUUID(),num='NJ-'+new Date(t).toISOString().slice(0,10).replaceAll('-','')+'-'+id.slice(0,8).toUpperCase();
  const result=await c.env.DB.batch([
@@ -261,7 +292,7 @@ app.post('/api/activities/:id/edit',async c=>{
  const a=await getActivity(c,c.req.param('id')),b=await body(c),version=integer(b.version,'版本',1,1000000),t=now(),mutation=random();
  if(a.creator_id!==auth(c).id)fail(403,'仅发起人可以修改');
  const mode=b.edit_mode??'reapprove';if(mode!=='notify'&&mode!=='reapprove')return fail(400,'请选择修改方式');
- const reason=str(b.change_reason??'','修改原因',300,0),f=await fields(c.env,b,mode==='notify'?a.deadline:undefined);
+ const reason=str(b.change_reason??'','修改原因',300,0),f=await fields(c.env,b,mode==='notify'?a.deadline:undefined,a);
  await expire(c.env);
  const r=await c.env.DB.batch([
  q(c.env,`UPDATE activities SET version=version+1,status=CASE WHEN ?='notify' THEN 'approved' ELSE 'pending' END,mutation=?,updated_at=? WHERE id=? AND creator_id=? AND version=? AND status IN('pending','reviewing','approved') AND id IN(SELECT id FROM activity_current WHERE start_at>?) AND (?='reapprove' OR (status='approved' AND id IN(SELECT id FROM activity_current WHERE confirmed=3)))`,mode,mutation,t,a.id,auth(c).id,version,t,mode),
@@ -273,7 +304,7 @@ app.post('/api/activities/:id/cancel',async c=>{
  const a=await getActivity(c,c.req.param('id')),b=await body(c),reason=str(b.reason,'取消原因',300),version=integer(b.version,'版本',1,1000000),t=now();if(a.creator_id!==auth(c).id)fail(403,'仅发起人可以取消');await expire(c.env);
  const r=await q(c.env,`UPDATE activities SET status='cancelled',cancel_reason=?,updated_at=? WHERE id=? AND creator_id=? AND version=? AND status IN('pending','reviewing','approved') AND id IN(SELECT id FROM activity_current WHERE start_at>?)`,reason,t,a.id,auth(c).id,version,t).run();if(!r.meta.changes)fail(409,'活动已开始、结束或版本已失效');return c.json({ok:true});
 });
-app.get('/api/admin/settings',async c=>{admin(c);const s=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();return c.json({reminder_minutes:s?.reminder_minutes,mail_sender_email:s?.mail_sender_email??'',mail_sender_name:s?.mail_sender_name??'难聚三人',mail_subject:s?.mail_subject,mail_body:s?.mail_body,mail_approved_subject:s?.mail_approved_subject??approvedSubject,mail_approved_body:s?.mail_approved_body??approvedBody,mail_provider:s?.mail_provider??'resend',smtp_host:s?.smtp_host??'smtp.exmail.qq.com',smtp_port:s?.smtp_port??465,smtp_security:s?.smtp_security??'tls',smtp_user:s?.smtp_user??'',smtp_configured:smtpConfigured(c.env,s),smtp_password_source:s?.smtp_password_source??'none',mail_configured:mailConfigured(c.env,s),default_from:c.env.MAIL_FROM,mock:MOCK(c.env)})});
+app.get('/api/admin/settings',async c=>{admin(c);const s=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();return c.json({reminder_minutes:s?.reminder_minutes,mail_sender_email:s?.mail_sender_email??'',mail_sender_name:s?.mail_sender_name??'难聚三人',mail_subject:s?.mail_subject,mail_body:s?.mail_body,mail_approved_subject:s?.mail_approved_subject??approvedSubject,mail_approved_body:s?.mail_approved_body??approvedBody,mail_provider:'smtp',smtp_host:s?.smtp_host??'smtp.exmail.qq.com',smtp_port:s?.smtp_port??465,smtp_security:s?.smtp_security??'tls',smtp_user:s?.smtp_user??'',smtp_configured:smtpConfigured(c.env,s),smtp_password_source:s?.smtp_password_source??'none',mail_configured:mailConfigured(c.env,s),default_from:c.env.MAIL_FROM,mock:MOCK(c.env)})});
 app.post('/api/admin/settings',async c=>{admin(c);const b=await body(c),m=integer(b.reminder_minutes,'提醒分钟',1,10080);await c.env.DB.batch([q(c.env,'UPDATE settings SET reminder_minutes=? WHERE id=1',m),audit(c.env,auth(c).id,'reminder_settings',null)]);return c.json({ok:true})});
 app.post('/api/admin/mail',async c=>{
  admin(c);const b=await body(c),sender=b.sender_email?email(b.sender_email):null,name=str(b.sender_name,'发件名称',60),subject=str(b.subject,'邮件主题',200),template=str(b.template,'邮件模板',5000),approvedSub=str(b.approved_subject??approvedSubject,'通过邮件主题',200),approvedText=str(b.approved_template??approvedBody,'通过邮件模板',5000);
@@ -281,7 +312,7 @@ app.post('/api/admin/mail',async c=>{
  const allowed=new Set(['recipient','title','name','number','version','creator','time','location','maps','progress','status','actor','reason','link','event']);
  for(const m of (subject+' '+template+' '+approvedSub+' '+approvedText).matchAll(/\{\{([^}]+)\}\}/g))if(!allowed.has(m[1]))fail(400,'模板含未知变量');
  const cfg=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();if(!cfg)return fail(503,'设置暂不可用');
- const provider=b.mail_provider??cfg.mail_provider;if(provider!=='resend'&&provider!=='smtp')return fail(400,'请选择邮件发送方式');
+ const provider='smtp';if(b.mail_provider!==undefined&&b.mail_provider!=='smtp')return fail(400,'仅支持 SMTP 邮箱');
  let host=cfg.smtp_host,port=cfg.smtp_port,security=cfg.smtp_security,user=cfg.smtp_user,source=cfg.smtp_password_source,cipher=cfg.smtp_password_cipher;
  if(provider==='smtp'){
   try{host=smtpHost(str(b.smtp_host??host,'SMTP 服务器',253));const sec=b.smtp_security??security;if(sec!=='tls'&&sec!=='starttls')return fail(400,'SMTP 必须使用 TLS 或 STARTTLS');security=sec;port=smtpPort(integer(b.smtp_port??port,'SMTP 端口',1,65535),security);}catch{return fail(400,'请输入公网 SMTP 域名和加密端口（465、587、994 或 2525）')}
@@ -300,13 +331,13 @@ app.post('/api/admin/mail-test',async c=>{
  const cfg=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();
  if(!MOCK(c.env)&&!mailConfigured(c.env,cfg)){
   await audit(c.env,auth(c).id,'mail_test_failed',null,'email not configured').run();
-  return fail(400,'邮件发送尚未配置，请先保存 SMTP 授权码或添加 Resend 密钥');
+  return fail(400,'邮件发送尚未配置，请先保存 SMTP 授权码');
  }
  try{await mailer(c.env).send({to:auth(c).email,subject:'【难聚三人】邮件发送测试',text:'邮件发送测试成功。'});}catch(e){
   const detail=safeMailError(e);await audit(c.env,auth(c).id,'mail_test_failed',null,detail).run();
   return fail(503,mailErrorMessage(detail));
  }
- await audit(c.env,auth(c).id,'mail_test',null,MOCK(c.env)?'本地模拟成功':(cfg?.mail_provider==='smtp'?'SMTP':'Resend API')+' 已接受测试邮件').run();
+ await audit(c.env,auth(c).id,'mail_test',null,MOCK(c.env)?'本地模拟成功':'SMTP 已接受测试邮件').run();
  return c.json({message:MOCK(c.env)?'本地模拟邮件测试成功':'测试邮件已提交发送，请检查管理员邮箱'});
 });
 app.get('/api/admin/outbox',async c=>{admin(c);return c.json({jobs:(await q(c.env,'SELECT o.id,o.event_id,o.channel,o.recipient,o.state,o.attempts,o.next_at,o.last_error,e.kind FROM outbox o JOIN events e ON e.id=o.event_id ORDER BY o.id DESC LIMIT 150').all()).results,logs:(await q(c.env,'SELECT * FROM delivery_logs ORDER BY id DESC LIMIT 100').all()).results})});

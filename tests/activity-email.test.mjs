@@ -23,20 +23,21 @@ test('every activity mail uses named map and detail links without visible raw UR
  assert.match(html,/<br>/);
  assert.doesNotMatch(visible,/添加到日历/);
 });
-test('approved and notify-only templates show one calendar link, escaped change text and compact plaintext fallback',()=>{
- const after=renderActivityEmail({...base,bodyTemplate:'{{recipient}}\n查看详情：{{link}}\n事件编号：{{event}}',calendarLink:detailLink+'&calendar=1',changeText:'地点：旧 → <新>\n修改原因：&'});
- const visible=visibleText(after.html);
- assert.equal(visible.split('高德地图').length-1,1);
- assert.equal(visible.split('添加到日历').length-1,1);
- assert.ok(!visible.includes('https://'));
- assert.match(after.html,/href="https:\/\/oa\.itestv\.com\/activity\/test\?v=2&amp;calendar=1"[^>]*>添加到日历<\/a>/);
- assert.match(after.html,/地点：旧 → &lt;新&gt;<br>修改原因：&amp;/);
- assert.equal(after.text.split('https://').length-1,1);
- assert.match(after.text,/打开上述活动详情后选择添加到日历/);
+import {calendarAttachmentForEvent} from '../worker/calendar.ts';
+test('only approved current revisions deliver an importable calendar part',()=>{
+ const current={...location,version:2,id:'test',number:'NJ-1',name:'三人同行',notes:'备注',start_at:1800000000000,end_at:null,creator_name:'甲',confirmed:3,status:'approved'};
+ const get=(kind,version=2,edit_mode='notify',status='approved')=>calendarAttachmentForEvent(kind,version,{confirmed:3,edit_mode},{...current,status},1799999999000,'https://oa.itestv.com');
+ assert.ok(get('approved'));assert.ok(!get('modified',1));assert.ok(!get('modified',2,'reapprove'));assert.ok(!get('confirmed'));assert.ok(!get('approved',2,'notify','cancelled'));
+ const email=renderActivityEmail({...base,calendarAttachment:get('modified'),changeText:'地点：旧 → <新>'});
+ assert.match(email.html,/&lt;新&gt;/);assert.match(email.text,/直接打开邮件附件/);assert.doesNotMatch(email.html,/calendar=1/);
+ const mime=mimeMessage({sender:'sender@example.com',name:'难聚三人'},{...email,to:'member@example.com'});
+ assert.match(mime,/multipart\/mixed/);assert.match(mime,/multipart\/alternative/);assert.match(mime,/text\/calendar/);
+ const data=mime.split('filename="nanju-three.ics"')[1].split('--oa_')[0];
+ const file=Buffer.from(data,'base64').toString();
+ assert.equal(file,email.calendarAttachment.content);assert.match(file,/SEQUENCE:2/);assert.match(file,/SUMMARY:三人同行/);
 });
-
 test('SMTP transports both compact fallback and actual linked HTML as separate MIME parts',()=>{
- const email=renderActivityEmail({...base,calendarLink:detailLink+'&calendar=1'});
+ const email=renderActivityEmail(base);
  const mime=mimeMessage({host:'smtp.example.com',port:465,security:'tls',user:'sender@example.com',password:'local-mock',sender:'sender@example.com',name:'难聚三人'},{...email,to:'member@example.com'});
  const boundary=/boundary="([^"]+)"/.exec(mime)[1];
  const parts=mime.split('--'+boundary);

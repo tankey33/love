@@ -1,3 +1,4 @@
+import type {CalendarAttachment} from './smtp.ts';
 import {locationText,type LocationData} from '../shared/maps.ts';
 // RFC 5545 UTC events and UTF-8-safe folding (75 octets per content line).
 type CalendarEvent=LocationData&{id:string;number:string;version:number;name:string;notes:string;start_at:number;end_at:number|null;updated_at:number;creator_name:string};
@@ -15,4 +16,10 @@ export function calendarFile(a:CalendarEvent,origin:string){
  return lines.map(fold).join('\r\n')+'\r\n';
 }
 export const approvedSubject='【难聚三人】全员同意 · {{name}}';
-export const approvedBody='{{recipient}}，你好！\n\n三人均已同意，活动正式成立！请按约定时间准时参加。\n\n活动：{{name}}\n发起人：{{creator}}\n时间：{{time}}\n地点：{{location}}\n确认进度：{{progress}}\n状态：{{status}}\n\n打开详情或添加到日历：{{link}}\n事件编号：{{event}}';
+export const approvedBody='{{recipient}}，你好！\n\n三人均已同意，活动正式成立！请按约定时间准时参加。\n\n活动：{{name}}\n发起人：{{creator}}\n时间：{{time}}\n地点：{{location}}\n确认进度：{{progress}}\n状态：{{status}}\n\n活动详情：{{link}}\n事件编号：{{event}}';
+
+// Send only the current, genuinely approved revision; stale queued events cannot export a prior version.
+export function calendarAttachmentForEvent(kind:string,version:number,snapshot:{confirmed:number;edit_mode?:string},current:(CalendarEvent&{confirmed:number;status:string})|null,eventAt:number,origin:string):CalendarAttachment|undefined{
+ if(!(kind==='approved'||kind==='modified'&&snapshot.edit_mode==='notify')||snapshot.confirmed!==3||!current||current.version!==version||current.confirmed!==3||!['approved','completed'].includes(current.status))return;
+ return {filename:'nanju-three.ics',content:calendarFile({...current,updated_at:eventAt},origin)};
+}

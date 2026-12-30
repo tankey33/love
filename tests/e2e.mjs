@@ -8,7 +8,7 @@ import bundledChromium from '@sparticuz/chromium';
 const origin='http://localhost:8787', base=origin+'/api';
 const storage=await mkdtemp(join(tmpdir(),'oa-e2e-'));
 const wrangler=join(process.cwd(),'node_modules/.bin/wrangler');
-const envFile=join(storage,'test.env');await writeFile(envFile,'APP_ORIGIN='+origin+'\nMOCK_NOTIFICATIONS=true\nSETUP_CODE=local-setup-change-me\nPASSWORD_PEPPER=local-test-pepper\nENCRYPTION_KEY=local-test-encryption-key-32-char-min\nRESEND_API_KEY=\n');
+const envFile=join(storage,'test.env');await writeFile(envFile,'APP_ORIGIN='+origin+'\nMOCK_NOTIFICATIONS=true\nSETUP_CODE=local-setup-change-me\nPASSWORD_PEPPER=local-test-pepper\nENCRYPTION_KEY=local-test-encryption-key-32-char-min\n');
 const wait=n=>new Promise(r=>setTimeout(r,n));
 const testEnv={...process.env,WRANGLER_SEND_METRICS:'false'};
 let worker,browser;
@@ -70,6 +70,19 @@ try{
  await b.req('/admin/settings',undefined,403);await b.req('/admin/invite',{slot:2},403);await b.req('/admin/mail-test',{},403);await a.req('/admin/mail-test',{});await publicClient.req('/activities',undefined,401);
  await a.req('/activities',payload('跨站'),403,{Origin:'https://evil.test'});await a.req('/activities',payload('缺 CSRF'),403,{'X-CSRF-Token':'invalid'});
  console.log('PASS 初始化、邀请邮箱绑定及一次性、账号免密登录、直接创建、第四账号、自定义事项、越权及 CSRF');
+ await b.req('/members',undefined,403);
+ const third=(await a.req('/members')).members.find(u=>u.slot===3),update={name:'成员三',email:'new-c@example.invalid',account:'changedC',attested:true};
+ await b.req('/admin/members/'+third.id,update,403);
+ await a.req('/admin/members/'+third.id,update);
+ await c.req('/me',undefined,401);await c.req('/login-account',{account:accountC},401);
+ assert.equal((await c.req('/login-account',{account:'changedC'})).user.name,'成员三');
+ assert.equal((await c.req('/me')).user.email,update.email);
+ await publicClient.req('/rankings',undefined,401);
+ const pref=await a.req('/preferences');await b.req('/admin/preferences',pref,403);
+ await a.req('/admin/preferences',{...pref,default_duration_minutes:-1},400);
+ await a.req('/admin/preferences',{...pref,default_city:'仪征'});assert.equal((await b.req('/preferences')).default_city,'仪征');await a.req('/admin/preferences',pref);
+ await a.req('/admin/categories/4',{name:'看电影',icon:''});await b.req('/admin/categories/1',{name:'散步',icon:''},403);
+ const free=await newActivity('非预设',{category:'散步',category_icon:''});assert.equal((await detail(b,free)).activity.category_icon,'');
  const first=await newActivity('三人通过');await a.req('/activities/'+first+'/calendar?v=1',undefined,409);await publicClient.req('/activities/'+first+'/calendar?v=1',undefined,401);assert.equal((await detail(a,first)).activity.confirmed,0);
  await b.req('/activities/'+first+'/edit',{...payload('越权编辑'),version:1},403);
  const results=await Promise.all([decide(ordinaryAdmin,first),decide(b,first),decide(c,first)]);
@@ -92,8 +105,10 @@ try{
  await a.req('/activities/'+revised+'/edit',{...newFields,name:'重新审批',version:3,edit_mode:'reapprove'});updated=await detail(a,revised);assert.equal(updated.activity.approval_version,4);assert.equal(updated.activity.confirmed,0);assert.equal(updated.activity.status,'pending');assert.ok(updated.participants.every(p=>p.decision===null));
  await decide(c,revised,'confirm',3,409);await Promise.all([decide(a,revised,'confirm',4),decide(b,revised,'confirm',4),decide(c,revised,'confirm',4)]);assert.equal((await detail(a,revised)).activity.status,'approved');
  console.log('PASS 已通过两种修改模式、保留真实审批、并发版本冲突、连续通知、重新审批、旧链接和日历版本');
+ assert.deepEqual((await b.req('/rankings?period=all')).members.map(x=>x.confirmed),[3,3,3]);
  const reject=await newActivity('拒绝');await decide(b,reject,'reject');assert.equal((await detail(a,reject)).activity.status,'rejected');await decide(c,reject,'confirm',1,409);
  await a.req('/activities/'+reject+'/edit',{...payload('不能修改'),version:1},409);
+ assert.deepEqual((await a.req('/rankings?period=all')).members.map(x=>x.rejected),[0,1,0]);
  const edit=await newActivity('改期');await decide(a,edit);await a.req('/activities/'+edit+'/edit',{...payload('新版本'),version:1});
  await decide(b,edit,'confirm',1,409);assert.equal((await detail(a,edit)).activity.confirmed,0);await decide(b,edit,'confirm',2);
  const duplicate=await newActivity('重复并发');const duo=await Promise.allSettled([decide(a,duplicate),decide(a,duplicate)]);assert.equal(duo.filter(x=>x.status==='fulfilled').length,1);assert.equal((await detail(a,duplicate)).activity.confirmed,1);
@@ -122,8 +137,6 @@ try{
  jobs=(await a.req('/admin/outbox')).jobs;const failed=jobs.find(j=>j.state==='failed');assert.ok(failed);
  await a.req('/admin/outbox/'+failed.id+'/retry',{});await a.req('/admin/mock-run',{retryNow:true});
  assert.ok((await a.req('/admin/outbox')).logs.some(j=>j.result==='sent'));
- await a.req('/admin/mail',{sender_email:'oa@example.invalid',sender_name:'难聚三人',subject:'{{title}} · {{name}}',template:'{{link}} {{event}}'});
- assert.equal((await a.req('/admin/settings')).mail_sender_email,'oa@example.invalid');assert.match((await a.req('/admin/settings')).mail_approved_body,/全|均已同意/);
  const smtp={sender_email:'sender@example.com',sender_name:'难聚三人',subject:'{{title}} · {{name}}',template:'{{link}} {{event}}',mail_provider:'smtp',smtp_host:'smtp.exmail.qq.com',smtp_port:465,smtp_security:'tls',smtp_user:'sender@example.com',smtp_password:'local-mock-auth-code'};
  await ordinaryAdmin.req('/admin/mail',smtp,403);await a.req('/admin/mail',{...smtp,smtp_host:'127.0.0.1'},400);await a.req('/admin/mail',{...smtp,smtp_security:'off'},400);await a.req('/admin/mail',{...smtp,smtp_port:25},400);
  await a.req('/admin/mail',smtp);const mailSettings=await a.req('/admin/settings');assert.equal(mailSettings.mail_provider,'smtp');assert.equal(mailSettings.smtp_configured,true);assert.equal(mailSettings.smtp_password_source,'encrypted');assert.ok(!JSON.stringify(mailSettings).includes(smtp.smtp_password));assert.ok(!('smtp_password_cipher' in mailSettings));
@@ -139,11 +152,17 @@ try{
  await page.goto(origin+'/login');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();await page.getByLabel('登录账号',{exact:true}).fill(accountA);assert.equal(await page.locator('input[type=password]').count(),0);await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByRole('heading',{name:'你好，管理员'}).waitFor();assert.equal(await page.getByRole('link',{name:'管理员设置'}).count(),0);await page.reload();await page.getByRole('heading',{name:'你好，管理员'}).waitFor();assert.equal(await page.getByRole('link',{name:'管理员设置'}).count(),0);await page.goto(origin+'/profile');await page.getByRole('button',{name:'退出登录'}).click();await page.waitForURL(origin+'/');await page.getByLabel('登录账号',{exact:true}).fill(accountA);await page.getByRole('button',{name:'切换管理员登录'}).click();await page.getByLabel('管理员密码',{exact:true}).fill(password);
  await page.getByRole('button',{name:'管理员登录',exact:true}).click();
  try{await page.getByRole('heading',{name:'你好，管理员'}).waitFor({timeout:10000})}catch(e){console.error('Browser login page:',await page.locator('body').innerText());await page.screenshot({path:'/tmp/oa-login-error.png'});throw e}
- for(const path of ['/','/new','/activity/'+first,'/calendar','/history','/profile','/admin']){
-  await page.goto(origin+path);await page.locator('.main h1').waitFor();await page.waitForTimeout(150);
+ for(const path of ['/','/rankings','/new','/activity/'+first,'/calendar','/history','/profile','/admin']){
+  console.log('Checking layout',path.split('/')[1]||'home');await page.goto(origin+path);await page.locator('.main h1').waitFor({timeout:12000}).catch(async err=>{console.error('Visible error',await page.locator('[role=alert]').allTextContents());throw err});await page.waitForTimeout(150);
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1);
   assert.equal(overflow,false,'mobile overflow '+path);
  }
+ await page.goto(origin+'/rankings');await page.getByRole('button',{name:'累计'}).click();await page.locator('.rank-bar i').first().waitFor();
+ await page.setViewportSize({width:320,height:800});await page.emulateMedia({reducedMotion:'reduce'});assert.equal(await page.locator('.rank-bar i').first().evaluate(x=>getComputedStyle(x).animationName),'none');
+ await page.emulateMedia({reducedMotion:'no-preference'});assert.equal(await page.locator('.rank-bar i').first().evaluate(x=>getComputedStyle(x).animationName),'grow');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+ await page.goto(origin+'/new');await page.getByLabel('选择 Emoji（选填）').click();await page.getByRole('button',{name:'选择 🎣'}).click();await page.getByLabel('事项（可手填）').fill('钓鱼');await page.getByLabel('选择 Emoji（选填）').click();await page.getByRole('button',{name:'不使用'}).click();
+ await page.setViewportSize({width:390,height:844});
  await page.goto(origin+'/activity/'+revised+'/edit');await page.getByRole('heading',{name:'修改申请'}).waitFor();
  assert.ok(await page.getByRole('radio',{name:/重新审批/}).isChecked());await page.getByRole('radio',{name:/仅通知/}).check();await page.getByRole('button',{name:'保存并通知全员'}).waitFor();await page.getByLabel('活动名称').fill('移动端仅通知');await page.getByLabel('修改原因（选填）').fill('界面测试');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1),false);
@@ -172,6 +191,6 @@ try{
  await page.screenshot({path:'/tmp/oa-mobile-detail.png',fullPage:true});
  await page.setViewportSize({width:1280,height:900});await page.goto(origin+'/');await page.getByRole('heading',{name:'你好，管理员'}).waitFor();await page.screenshot({path:'/tmp/oa-desktop.png',fullPage:true});
  await page.goto(origin+'/profile');await page.getByRole('button',{name:'退出登录'}).click();await page.waitForURL(origin+'/');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();assert.equal(await page.locator('input[type=password]').count(),0);
- console.log('PASS 邀请注册自设账号、自动跳转、管理员普通身份与权限隔离、管理员切换、日历下载、退出首页；密码重置一次性、会话撤销、真实 Chromium 移动端七页无横向溢出、创建及确认');
+ console.log('PASS 邀请注册自设账号、自动跳转、管理员普通身份与权限隔离、管理员切换、日历下载、退出首页；密码重置一次性、会话撤销、真实 Chromium 移动端八页无横向溢出、创建及确认');
 }catch(e){console.error(e);process.exitCode=1}
 finally{await browser?.close();worker?.kill('SIGTERM');await wait(500);await rm(storage,{recursive:true,force:true});}
