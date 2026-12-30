@@ -16,13 +16,14 @@ test('server calls fixed HTTPS endpoint and sanitizes upstream errors',async()=>
  });
  await assert.rejects(searchPlaces('test-key','饭店','',async()=>{throw Error('test-key')}),e=>!e.message.includes('test-key')&&e.message.includes('网络连接失败'));
 });
-test('use GCJ-02 pins for AMap and Tencent; fall back to text for old activities',()=>{
+test('only AMap and Baidu are exposed; AMap uses GCJ-02 pins and Baidu searches by address',()=>{
  const a={location:'火锅店',location_address:'仪征市测试路',location_lng:119.2,location_lat:32.3};
  assert.equal(locationText(a),'火锅店 · 仪征市测试路');
  assert.match(mapOptions(a)[0].url,/marker\?position=119\.2,32\.3/);
- assert.match(mapOptions(a)[2].url,/coord:32\.3,119\.2/);
+ assert.deepEqual(mapOptions(a).map(m=>m.name),['高德地图','百度地图']);
+ assert.equal(mapOptions(a)[1].url,'https://map.baidu.com/search/'+encodeURIComponent(locationText(a)));
  assert.match(mapOptions({location:'手动填写'})[0].url,/search\?keyword=/);
- assert.match(mapOptions(a)[3].url,/maps.apple.com\/\?q=/);
+ assert.deepEqual(mapOptions({location:'手动填写'}).map(m=>m.name),['高德地图','百度地图']);
 });
 
 test('reject redirects without following and reject missing key',async()=>{

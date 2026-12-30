@@ -1,9 +1,10 @@
 import {connect} from 'cloudflare:sockets';
 import {sendSmtp} from './smtp';
 import {resendFailure,safeMailError} from './mail-errors';
-import {approvedSubject,approvedBody,approvedEmailHtml} from './calendar';
+import {approvedSubject,approvedBody} from './calendar';
+import {renderActivityEmail} from './activity-email';
 import {decrypt,random} from './security';
-import {locationText,mapLinks,type LocationData} from '../shared/maps';
+import {locationText,type LocationData} from '../shared/maps';
 import {changes,editModeLabel,type Revision} from '../shared/activity-changes';
 import {type Env,type Settings,MOCK,q,now,MIN,fmt,statusText} from './types';
 type Mail={to:string;subject:string;text:string;html?:string;idempotency?:string};
@@ -54,17 +55,14 @@ export async function dispatch(env:Env,limit=20) {
           const diff=revisions.length===2?changes(revisions[0],revisions[1]):[];
           changeText=['变更方式：'+editModeLabel(s.edit_mode),notify?'原 V'+(s.approval_version??row.version-1)+' 的三人确认有效，无需重新审批。':'旧确认已失效，请三人重新确认。',s.change_reason?'修改原因：'+s.change_reason:'',...diff.map(d=>d.label+'：'+d.before+' → '+d.after)].filter(Boolean).join('\n');
         }
-        const calendarLink=env.APP_ORIGIN+'/activity/'+row.activity_id+'?v='+row.version+'&calendar=1';
-        const message=[row.kind==='approved'?'三人均已同意，活动正式成立！':title,'活动：'+s.name,'编号：'+s.number+' · V'+row.version,'发起人：'+s.creator,'时间：'+fmt(s.start_at)+(s.end_at?' 至 '+fmt(s.end_at):''),'地点：'+locationText(s),'地图导航（选择已安装的地图 App）：\n'+mapLinks(s),'确认：'+s.confirmed+'/3','状态：'+(statusText[s.status]??s.status),row.actor_name?'操作人：'+row.actor_name:'',s.cancel_reason?'取消原因：'+s.cancel_reason:'','详情：'+env.APP_ORIGIN+'/activity/'+row.activity_id+'?v='+row.version,row.kind==='approved'?'添加到日历：'+calendarLink:'','事件编号：'+row.event_id].filter(Boolean).join('\n');
+        const detailLink=env.APP_ORIGIN+'/activity/'+row.activity_id+'?v='+row.version;
         if(row.channel==='email'){
           const cfg=await q(env,'SELECT mail_subject,mail_body,mail_approved_subject,mail_approved_body FROM settings WHERE id=1').first<Settings>();
-          const vars:Record<string,string>={recipient:row.recipient_name??"成员",title,name:s.name,number:s.number,version:String(row.version),creator:s.creator,time:fmt(s.start_at)+(s.end_at?' 至 '+fmt(s.end_at):''),location:locationText(s),maps:mapLinks(s),progress:s.confirmed+'/3',status:statusText[s.status]??s.status,actor:row.actor_name?'操作人：'+row.actor_name:'',reason:s.cancel_reason?'取消原因：'+s.cancel_reason:'',link:calendarReady?calendarLink:env.APP_ORIGIN+'/activity/'+row.activity_id+'?v='+row.version,event:String(row.event_id)};
-          const render=(v:string)=>v.replace(/\{\{([a-z]+)\}\}/g,(_,key:string)=>vars[key]??'');
+          const vars:Record<string,string>={recipient:row.recipient_name??"成员",title,name:s.name,number:s.number,version:String(row.version),creator:s.creator,time:fmt(s.start_at)+(s.end_at?' 至 '+fmt(s.end_at):''),location:locationText(s),progress:s.confirmed+'/3',status:statusText[s.status]??s.status,actor:row.actor_name?'操作人：'+row.actor_name:'',reason:s.cancel_reason?'取消原因：'+s.cancel_reason:'',event:String(row.event_id)};
           const approved=row.kind==='approved';
-          const subject=render(approved?(cfg?.mail_approved_subject??approvedSubject):(cfg?.mail_subject??'【难聚三人】{{title}} · {{name}}'));
-          const text=render(approved?(cfg?.mail_approved_body??approvedBody):(cfg?.mail_body??message));
-          const mapText='地图导航（选择已安装的地图 App）：\n'+mapLinks(s);const mailText=(text.includes(mapLinks(s))?text:text+'\n\n'+mapText)+(changeText?'\n\n'+changeText:'')+(calendarReady?'\n添加到日历：'+calendarLink:'');
-          await mailer(env).send({to:row.recipient,subject,text:mailText,...(calendarReady?{html:approvedEmailHtml(mailText,calendarLink)}:{}),idempotency:'oa-event-'+row.id});
+          const defaultBody='{{recipient}}，你好！\n\n{{title}}\n活动：{{name}}\n编号：{{number}} · V{{version}}\n发起人：{{creator}}\n时间：{{time}}\n地点：{{location}}\n确认：{{progress}}\n状态：{{status}}\n{{actor}}\n{{reason}}\n详情：{{link}}\n事件编号：{{event}}';
+          const mail=renderActivityEmail({subjectTemplate:approved?(cfg?.mail_approved_subject??approvedSubject):(cfg?.mail_subject??'【难聚三人】{{title}} · {{name}}'),bodyTemplate:approved?(cfg?.mail_approved_body??approvedBody):(cfg?.mail_body??defaultBody),vars,location:s,detailLink,calendarLink:calendarReady?detailLink+'&calendar=1':undefined,changeText});
+          await mailer(env).send({to:row.recipient,...mail,idempotency:'oa-event-'+row.id});
         }
 
       }
