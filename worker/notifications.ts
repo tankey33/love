@@ -1,13 +1,14 @@
+import {approvedSubject,approvedBody,approvedEmailHtml} from './calendar';
 import {decrypt,random,webhookUrl} from './security';
 import {type Env,type Settings,MOCK,q,now,MIN,fmt,statusText} from './types';
-type Mail={to:string;subject:string;text:string;idempotency?:string};
+type Mail={to:string;subject:string;text:string;html?:string;idempotency?:string};
 export interface Mailer { send(m:Mail):Promise<void> }
 export function mailer(env:Env):Mailer { return {async send(m) {
   if(MOCK(env)){if(env.MOCK_FAIL==='true')throw new Error('mock failure');return;}
   if(!env.RESEND_API_KEY)throw new Error('email not configured');
   const cfg=await q(env,'SELECT mail_sender_email,mail_sender_name FROM settings WHERE id=1').first<Settings>();
   const from=cfg?.mail_sender_email?cfg.mail_sender_name+' <'+cfg.mail_sender_email+'>':env.MAIL_FROM;
-  const res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',headers:{authorization:'Bearer '+env.RESEND_API_KEY,'content-type':'application/json',...(m.idempotency?{'Idempotency-Key':m.idempotency}:{})},body:JSON.stringify({from,to:[m.to],subject:m.subject,text:m.text}),signal:AbortSignal.timeout(10000)});
+  const res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',headers:{authorization:'Bearer '+env.RESEND_API_KEY,'content-type':'application/json',...(m.idempotency?{'Idempotency-Key':m.idempotency}:{})},body:JSON.stringify({from,to:[m.to],subject:m.subject,text:m.text,...(m.html?{html:m.html}:{})}),signal:AbortSignal.timeout(10000)});
   if(!res.ok)throw new Error('mail HTTP '+res.status);
 }}}
 export async function sendWechat(env:Env,url:string,content:string) {
@@ -38,12 +39,16 @@ export async function dispatch(env:Env,limit=20) {
       if(row.kind==='reminder'&&(!current||current.version!==row.version||current.status!=='approved'||current.start_at<=now()))result='skipped';
       else {
         const title=row.kind==='submitted'&&row.channel==='email'?(row.recipient===row.creator_email?'申请提交回执':'待审批通知'):titles[row.kind];
-        const message=[title,'活动：'+s.name,'编号：'+s.number+' · V'+row.version,'发起人：'+s.creator,'时间：'+fmt(s.start_at)+(s.end_at?' 至 '+fmt(s.end_at):''),'地点：'+s.location,'确认：'+s.confirmed+'/3','状态：'+(statusText[s.status]??s.status),row.actor_name?'操作人：'+row.actor_name:'',s.cancel_reason?'取消原因：'+s.cancel_reason:'','详情：'+env.APP_ORIGIN+'/activity/'+row.activity_id+'?v='+row.version,'事件编号：'+row.event_id].filter(Boolean).join('\n');
+        const calendarLink=env.APP_ORIGIN+'/activity/'+row.activity_id+'?v='+row.version+'&calendar=1';
+        const message=[row.kind==='approved'?'三人均已同意，活动正式成立！':title,'活动：'+s.name,'编号：'+s.number+' · V'+row.version,'发起人：'+s.creator,'时间：'+fmt(s.start_at)+(s.end_at?' 至 '+fmt(s.end_at):''),'地点：'+s.location,'确认：'+s.confirmed+'/3','状态：'+(statusText[s.status]??s.status),row.actor_name?'操作人：'+row.actor_name:'',s.cancel_reason?'取消原因：'+s.cancel_reason:'','详情：'+env.APP_ORIGIN+'/activity/'+row.activity_id+'?v='+row.version,row.kind==='approved'?'添加到日历：'+calendarLink:'','事件编号：'+row.event_id].filter(Boolean).join('\n');
         if(row.channel==='email'){
-          const cfg=await q(env,'SELECT mail_subject,mail_body FROM settings WHERE id=1').first<Settings>();
-          const vars:Record<string,string>={recipient:row.recipient_name??"成员",title,name:s.name,number:s.number,version:String(row.version),creator:s.creator,time:fmt(s.start_at)+(s.end_at?' 至 '+fmt(s.end_at):''),location:s.location,progress:s.confirmed+'/3',status:statusText[s.status]??s.status,actor:row.actor_name?'操作人：'+row.actor_name:'',reason:s.cancel_reason?'取消原因：'+s.cancel_reason:'',link:env.APP_ORIGIN+'/activity/'+row.activity_id+'?v='+row.version,event:String(row.event_id)};
+          const cfg=await q(env,'SELECT mail_subject,mail_body,mail_approved_subject,mail_approved_body FROM settings WHERE id=1').first<Settings>();
+          const vars:Record<string,string>={recipient:row.recipient_name??"成员",title,name:s.name,number:s.number,version:String(row.version),creator:s.creator,time:fmt(s.start_at)+(s.end_at?' 至 '+fmt(s.end_at):''),location:s.location,progress:s.confirmed+'/3',status:statusText[s.status]??s.status,actor:row.actor_name?'操作人：'+row.actor_name:'',reason:s.cancel_reason?'取消原因：'+s.cancel_reason:'',link:row.kind==='approved'?calendarLink:env.APP_ORIGIN+'/activity/'+row.activity_id+'?v='+row.version,event:String(row.event_id)};
           const render=(v:string)=>v.replace(/\{\{([a-z]+)\}\}/g,(_,key:string)=>vars[key]??'');
-          await mailer(env).send({to:row.recipient,subject:render(cfg?.mail_subject??'【难聚三人】{{title}} · {{name}}'),text:render(cfg?.mail_body??message),idempotency:'oa-event-'+row.id});
+          const approved=row.kind==='approved';
+          const subject=render(approved?(cfg?.mail_approved_subject??approvedSubject):(cfg?.mail_subject??'【难聚三人】{{title}} · {{name}}'));
+          const text=render(approved?(cfg?.mail_approved_body??approvedBody):(cfg?.mail_body??message));
+          await mailer(env).send({to:row.recipient,subject,text:approved?text+'\n添加到日历：'+calendarLink:text,...(approved?{html:approvedEmailHtml(text,calendarLink)}:{}),idempotency:'oa-event-'+row.id});
         }
         else{
           const settings=await q(env,'SELECT * FROM settings WHERE id=1').first<Settings>();

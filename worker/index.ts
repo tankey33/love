@@ -3,6 +3,7 @@ import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import type {Context} from 'hono';
 import {hash,random,salt,passwordHash,equals,encrypt,decrypt,webhookUrl} from './security';
 import {mailer,sendWechat,housekeeping,dispatch} from './notifications';
+import {calendarFile,approvedSubject,approvedBody} from './calendar';
 import {type AppEnv,type Env,type User,type Auth,type Settings,type Activity,MOCK,q,now,DAY,MIN} from './types';
 const app=new Hono<AppEnv>();
 type C=Context<AppEnv>;
@@ -76,12 +77,20 @@ app.post('/api/resend-verification',async c=>{
  return c.json({message:'如账号存在且未验证，将发送验证邮件',...(u?await token(c.env,'verify',e,null,DAY):{})});
 });
 app.post('/api/register',async c=>{
- await limit(c,'register:'+ip(c),12);const b=await body(c),h=await hash(str(b.token,'邀请令牌',128)),name=str(b.name,'姓名',40),login=account(b.account),p=typeof b.password==='string'&&b.password?pwd(b.password):random(),t=now(),claim=random();
- const inv=await q(c.env,"SELECT email,slot FROM tokens WHERE hash=? AND purpose='invite' AND used_at IS NULL AND expires_at>?",h,t).first<{email:string;slot:number}>();
- if(!inv) return fail(400,'邀请无效或已使用');
- const sa=salt(),ph=await passwordHash(p,sa,c.env.PASSWORD_PEPPER),id=crypto.randomUUID();
- try{const r=await c.env.DB.batch([q(c.env,"UPDATE tokens SET used_at=?,claim=? WHERE hash=? AND purpose='invite' AND used_at IS NULL AND expires_at>?",t,claim,h,t),q(c.env,`INSERT INTO users(id,slot,email,name,role,password_hash,salt,verified,created_at,login_account_hash,login_account_hint) SELECT ?,slot,email,?,'member',?,?,1,?,?,? FROM tokens WHERE hash=? AND claim=?`,id,name,ph,sa,t,await hash(login),login.slice(-4),h,claim),audit(c.env,id,'register',id)]);if(!r[1].meta.changes)fail(409,'邀请已使用');}catch{return fail(409,'邀请已使用或名额已满')}
- return c.json({message:'注册及邮箱验证成功，请登录'});
+ await limit(c,'register:'+ip(c),12);const b=await body(c),h=await hash(str(b.token,'邀请令牌',128)),name=str(b.name,'姓名',40),login=account(b.account),p=random(),claim=random();
+ const inv=await q(c.env,"SELECT email,slot FROM tokens WHERE hash=? AND purpose='invite' AND used_at IS NULL AND expires_at>?",h,now()).first<{email:string;slot:number}>();
+ if(!inv)return fail(400,'邀请无效或已使用');
+ const e=email(b.email);if(inv.email&&e!==inv.email)return fail(400,'请填写邀请指定的邮箱');
+ const sa=salt(),ph=await passwordHash(p,sa,c.env.PASSWORD_PEPPER),id=crypto.randomUUID(),t=now();
+ try{
+  const r=await c.env.DB.batch([
+   q(c.env,"UPDATE tokens SET used_at=?,claim=? WHERE hash=? AND purpose='invite' AND used_at IS NULL AND expires_at>? AND (email='' OR email=?) AND NOT EXISTS(SELECT 1 FROM users WHERE slot=tokens.slot)",t,claim,h,t,e),
+   q(c.env,"INSERT INTO users(id,slot,email,name,role,password_hash,salt,verified,created_at,verification_method,login_account_hash,login_account_hint) SELECT ?,slot,?,?,'member',?,?,1,?,'admin',?,? FROM tokens WHERE hash=? AND claim=?",id,e,name,ph,sa,t,await hash(login),login.slice(-4),h,claim),
+   q(c.env,"INSERT INTO audit(actor,action,target,created_at) SELECT id,'register',id,? FROM users WHERE id=?",t,id)
+  ]);
+  if(!r[1].meta.changes)return fail(409,'邀请已使用或席位已满');
+ }catch{return fail(409,'邀请已使用、账号或邮箱已存在，或席位已满')}
+ return c.json({message:'注册成功，请输入账号登录。'});
 });
 app.post('/api/login-account',async c=>{
  const b=await body(c),login=account(b.account),h=await hash(login);await limit(c,'account-ip:'+ip(c),30);await limit(c,'account:'+h,5);
@@ -167,12 +176,20 @@ app.post('/api/admin/members/:id',async c=>{
  return c.json({ok:true});
 });
 app.post('/api/admin/invite',async c=>{
- admin(c);const b=await body(c),e=email(b.email),slot=integer(b.slot,'成员席位',2,3);await limit(c,'invite:'+auth(c).id,12);
- if(await q(c.env,'SELECT id FROM users WHERE email=? OR slot=?',e,slot).first())return fail(409,'邮箱或席位已使用');
- // Revoke prior invitation for this seat. A concurrent registration still cannot exceed the DB slot constraint.
- await q(c.env,"UPDATE tokens SET used_at=? WHERE purpose='invite' AND slot=? AND used_at IS NULL",now(),slot).run();
- const result=await token(c.env,'invite',e,slot,2*DAY);
- await audit(c.env,auth(c).id,'invite',String(slot)).run();return c.json({message:'邀请已发送',...result});
+ admin(c);const b=await body(c),e=b.email?email(b.email):'',slot=integer(b.slot,'成员席位',2,3);await limit(c,'invite:'+auth(c).id,12);
+ if(await q(c.env,"SELECT id FROM users WHERE slot=? OR (?<>'' AND email=?)",slot,e,e).first())return fail(409,'邮箱或席位已使用');
+ const raw=random(),h=await hash(raw),t=now(),expires_at=t+2*DAY;
+ // Revocation and issuance are atomic. A blank email means the recipient enters their own.
+ const r=await c.env.DB.batch([
+  q(c.env,"UPDATE tokens SET used_at=? WHERE purpose='invite' AND slot=? AND used_at IS NULL",t,slot),
+  q(c.env,"INSERT INTO tokens(hash,purpose,email,slot,expires_at,created_at) SELECT ?,'invite',?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM users WHERE slot=? OR (?<>'' AND email=?))",h,e,slot,expires_at,t,slot,e,e),
+  q(c.env,"INSERT INTO audit(actor,action,target,created_at) SELECT ?,'invite',?,? WHERE EXISTS(SELECT 1 FROM tokens WHERE hash=?)",auth(c).id,String(slot),t,h)
+ ]);
+ if(!r[1].meta.changes)return fail(409,'邮箱或席位已使用');
+ const inviteLink=c.env.APP_ORIGIN+'/register#token='+raw;
+ let message='邀请链接已生成，48 小时内有效，请私发给该成员。';
+ if(e){try{await mailer(c.env).send({to:e,subject:'【难聚三人】成员邀请',text:'请填写姓名、登录账号和邮箱完成注册。邀请链接仅可使用一次，48 小时内有效。\n'+inviteLink});message=MOCK(c.env)?'模拟邀请已发送，可复制链接。':'邀请邮件已提交发送，也可复制链接。';}catch{message='邀请链接已生成，但邮件发送失败。请复制链接私发给成员。'}}
+ return c.json({message,inviteLink,expires_at,...(MOCK(c.env)?{mockLink:inviteLink}:{})});
 });
 app.get('/api/categories',async c=>c.json({categories:(await q(c.env,'SELECT id,name,icon FROM categories ORDER BY id').all()).results}));
 app.post('/api/admin/categories',async c=>{admin(c);const b=await body(c),name=str(b.name,'事项名称',20),icon=str(b.icon,'emoji',16);if(!/\p{Extended_Pictographic}/u.test(icon)||/[a-zA-Z\u4e00-\u9fff]/.test(icon))fail(400,'请输入 emoji 图标');try{await c.env.DB.batch([q(c.env,'INSERT INTO categories(name,icon,created_at) VALUES(?,?,?)',name,icon,now()),audit(c.env,auth(c).id,'category_added',name)]);}catch{return fail(409,'事项名称已经存在')}return c.json({ok:true})});
@@ -198,6 +215,14 @@ app.post('/api/activities',async c=>{
  ]);
  if(!result[0].meta.changes)fail(409,'须三名成员均注册并验证后才能发起');
  return c.json({id,number:num,conflicts:await conflicts(c.env,f.start,f.end,id)},201);
+});
+app.get('/api/activities/:id/calendar',async c=>{
+ await expire(c.env);const a=await getActivity(c,c.req.param('id'));
+ const v=c.req.query('v');
+ if(v!==String(a.version)||!['approved','completed'].includes(a.status)||a.confirmed!==3)return fail(409,'仅当前已全员通过的活动可添加到日历');
+ c.header('Content-Type','text/calendar; charset=utf-8');
+ c.header('Content-Disposition','attachment; filename="nanju-three-'+a.id+'.ics"');
+ return c.body(calendarFile(a,c.env.APP_ORIGIN));
 });
 app.get('/api/activities/:id',async c=>{
  await expire(c.env);const a=await getActivity(c,c.req.param('id'));
@@ -228,15 +253,22 @@ app.post('/api/activities/:id/cancel',async c=>{
  const a=await getActivity(c,c.req.param('id')),b=await body(c),reason=str(b.reason,'取消原因',300),version=integer(b.version,'版本',1,1000000),t=now();if(a.creator_id!==auth(c).id)fail(403,'仅发起人可以取消');await expire(c.env);
  const r=await q(c.env,`UPDATE activities SET status='cancelled',cancel_reason=?,updated_at=? WHERE id=? AND creator_id=? AND version=? AND status IN('pending','reviewing','approved') AND id IN(SELECT id FROM activity_current WHERE start_at>?)`,reason,t,a.id,auth(c).id,version,t).run();if(!r.meta.changes)fail(409,'活动已开始、结束或版本已失效');return c.json({ok:true});
 });
-app.get('/api/admin/settings',async c=>{admin(c);const s=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();return c.json({reminder_minutes:s?.reminder_minutes,webhook_configured:!!s?.webhook_cipher,webhook_masked:s?.webhook_cipher?'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=••••••••':null,webhook_tested:!!s?.webhook_tested,webhook_enabled:!!s?.webhook_enabled,mail_sender_email:s?.mail_sender_email??'',mail_sender_name:s?.mail_sender_name??'难聚三人',mail_subject:s?.mail_subject,mail_body:s?.mail_body,default_from:c.env.MAIL_FROM,mock:MOCK(c.env)})});
+app.get('/api/admin/settings',async c=>{admin(c);const s=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();return c.json({reminder_minutes:s?.reminder_minutes,webhook_configured:!!s?.webhook_cipher,webhook_masked:s?.webhook_cipher?'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=••••••••':null,webhook_tested:!!s?.webhook_tested,webhook_enabled:!!s?.webhook_enabled,mail_sender_email:s?.mail_sender_email??'',mail_sender_name:s?.mail_sender_name??'难聚三人',mail_subject:s?.mail_subject,mail_body:s?.mail_body,mail_approved_subject:s?.mail_approved_subject??approvedSubject,mail_approved_body:s?.mail_approved_body??approvedBody,mail_configured:!!c.env.RESEND_API_KEY,default_from:c.env.MAIL_FROM,mock:MOCK(c.env)})});
 app.post('/api/admin/settings',async c=>{admin(c);const b=await body(c),m=integer(b.reminder_minutes,'提醒分钟',1,10080);await c.env.DB.batch([q(c.env,'UPDATE settings SET reminder_minutes=? WHERE id=1',m),audit(c.env,auth(c).id,'reminder_settings',null)]);return c.json({ok:true})});
 app.post('/api/admin/mail',async c=>{
- admin(c);const b=await body(c),sender=b.sender_email?email(b.sender_email):null,name=str(b.sender_name,'发件名称',60),subject=str(b.subject,'邮件主题',200),template=str(b.template,'邮件模板',5000);
- if(/[\r\n<>]/.test(name)||/[\r\n]/.test(subject)||!template.includes('{{link}}')||!template.includes('{{event}}'))fail(400,'发件名称或模板不正确；正文须包含 {{link}} 和 {{event}}');
+ admin(c);const b=await body(c),sender=b.sender_email?email(b.sender_email):null,name=str(b.sender_name,'发件名称',60),subject=str(b.subject,'邮件主题',200),template=str(b.template,'邮件模板',5000),approvedSub=str(b.approved_subject??approvedSubject,'通过邮件主题',200),approvedText=str(b.approved_template??approvedBody,'通过邮件模板',5000);
+ if(/[\r\n<>]/.test(name)||/[\r\n]/.test(subject+approvedSub)||![template,approvedText].every(v=>v.includes('{{link}}')&&v.includes('{{event}}')))fail(400,'发件名称或模板不正确；正文须包含 {{link}} 和 {{event}}');
  const allowed=new Set(['recipient','title','name','number','version','creator','time','location','progress','status','actor','reason','link','event']);
- for(const m of (subject+' '+template).matchAll(/\{\{([^}]+)\}\}/g))if(!allowed.has(m[1]))fail(400,'模板含未知变量');
- await c.env.DB.batch([q(c.env,'UPDATE settings SET mail_sender_email=?,mail_sender_name=?,mail_subject=?,mail_body=? WHERE id=1',sender,name,subject,template),audit(c.env,auth(c).id,'mail_settings',null)]);
+ for(const m of (subject+' '+template+' '+approvedSub+' '+approvedText).matchAll(/\{\{([^}]+)\}\}/g))if(!allowed.has(m[1]))fail(400,'模板含未知变量');
+ await c.env.DB.batch([q(c.env,'UPDATE settings SET mail_sender_email=?,mail_sender_name=?,mail_subject=?,mail_body=?,mail_approved_subject=?,mail_approved_body=? WHERE id=1',sender,name,subject,template,approvedSub,approvedText),audit(c.env,auth(c).id,'mail_settings',null)]);
  return c.json({ok:true});
+});
+app.post('/api/admin/mail-test',async c=>{
+ admin(c);await limit(c,'mail-test:'+auth(c).id,5);
+ if(!MOCK(c.env)&&!c.env.RESEND_API_KEY)return fail(400,'尚未配置 RESEND_API_KEY，请在 Cloudflare 添加密钥');
+ try{await mailer(c.env).send({to:auth(c).email,subject:'【难聚三人】邮件发送测试',text:'邮件发送测试成功。'});}catch{return fail(503,'邮件发送失败，请检查 Resend 密钥、发件域名验证和发件地址')}
+ await audit(c.env,auth(c).id,'mail_test',null).run();
+ return c.json({message:MOCK(c.env)?'本地模拟邮件测试成功':'测试邮件已提交发送，请检查管理员邮箱'});
 });
 app.post('/api/admin/webhook',async c=>{
  admin(c);const b=await body(c),action=b.action;

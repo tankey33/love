@@ -2,7 +2,7 @@ export type Env = { DB:D1Database; ASSETS:Fetcher; APP_ORIGIN:string; MAIL_FROM:
 export type User = {id:string;slot:number;email:string;name:string;role:'admin'|'member';verified:number;must_change_password?:number;verification_method?:string;login_account_hint?:string|null};
 export type Auth = User & {csrf:string; session_hash:string};
 export type Activity = {id:string;number:string;creator_id:string;creator_name:string;version:number;status:string;category:string;name:string;start_at:number;end_at:number|null;location:string;budget:number|null;budget_type:string|null;notes:string;deadline:number;confirmed:number;cancel_reason:string|null;created_at:number;updated_at:number};
-export type Settings = {initialized:number;reminder_minutes:number;webhook_cipher:string|null;webhook_tested:number;webhook_enabled:number;mail_sender_email:string|null;mail_sender_name:string;mail_subject:string;mail_body:string};
+export type Settings = {initialized:number;reminder_minutes:number;webhook_cipher:string|null;webhook_tested:number;webhook_enabled:number;mail_sender_email:string|null;mail_sender_name:string;mail_subject:string;mail_body:string;mail_approved_subject:string;mail_approved_body:string};
 export type AppEnv={Bindings:Env; Variables:{auth:Auth}};
 export const MOCK=(env:Env)=>env.MOCK_NOTIFICATIONS==='true' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(env.APP_ORIGIN);
 export const q=(env:Env,sql:string,...args:(string|number|null)[])=>env.DB.prepare(sql).bind(...args);

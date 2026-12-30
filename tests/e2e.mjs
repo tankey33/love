@@ -42,24 +42,36 @@ try{
  assert.ok(setup.message);await publicClient.req('/login-account',{account:accountA},401);await publicClient.req('/login-account',{account:accountA,password:'WrongA'},401);await a.req('/login-account',{account:accountA,password});
  assert.equal((await publicClient.req('/login-link',{email:adminEmail})).mockLink,undefined);
  await publicClient.req('/setup',{code:'local-setup-change-me',email:'other@example.invalid',name:'其他',password,account:accountA},409);
- const inv=await a.req('/admin/invite',{slot:2,email:memberB});
- await publicClient.req('/register',{token:token(inv.mockLink),name:'成员乙',password,account:accountB});
- await publicClient.req('/register',{token:token(inv.mockLink),name:'重复',password,account:accountB},400);
+ const bound=await a.req('/admin/invite',{slot:2,email:memberB});
+ await publicClient.req('/register',{token:token(bound.inviteLink),name:'错误邮箱',email:memberC,account:accountB},400);
+ const inv=await a.req('/admin/invite',{slot:2});assert.ok(inv.inviteLink);
+ await publicClient.req('/register',{token:token(bound.inviteLink),name:'作废链接',email:memberB,account:accountB},400);
+ await publicClient.req('/register',{token:token(inv.inviteLink),name:'重复账号',email:memberB,account:accountA},409);
+ // Complete the new invitation in a real mobile browser, then confirm automatic redirect and member-only login.
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||await bundledChromium.executablePath(),headless:true,args:[...bundledChromium.args.filter(x=>x!=='--disable-web-security'),'--no-sandbox']});
+ const invited=await browser.newPage({viewport:{width:390,height:844},isMobile:true});
+ await invited.goto(inv.inviteLink);await invited.getByLabel('登录账号',{exact:true}).fill(accountB);await invited.getByLabel('显示姓名').fill('成员乙');await invited.getByLabel('邮箱',{exact:true}).fill(memberB);
+ await invited.getByRole('button',{name:'保存并登录'}).click();await invited.waitForURL('**/login?registered=1');
+ await invited.getByText('注册成功，请输入账号登录。').waitFor();assert.equal(await invited.locator('input[type=password]').count(),0);
+ await invited.evaluate(()=>sessionStorage.setItem('oa-return','/admin'));await invited.getByLabel('登录账号',{exact:true}).fill(accountB);await invited.getByRole('button',{name:'登录',exact:true}).click();
+ await invited.getByRole('heading',{name:'你好，成员乙'}).waitFor();await invited.close();
+ await publicClient.req('/register',{token:token(inv.inviteLink),name:'重复',email:memberB,account:accountB},400);
  await a.req('/admin/provision',{slot:3,email:memberC,name:'成员丙',account:accountC,attested:true});
  await b.req('/login-account',{account:accountB});await c.req('/login-account',{account:accountC});const m=await magic(c,memberC);
  await publicClient.req('/magic',{token:token(m.mockLink)},400);
  await a.req('/admin/provision',{slot:3,email:'fourth@example.invalid',name:'第四人',account:'FourthTestAccount-1234567890',attested:true},409);
- await a.req('/admin/invite',{slot:4,email:'fourth@example.invalid'},400);
+ await a.req('/admin/invite',{slot:4,email:'fourth@example.invalid'},400);await a.req('/admin/invite',{slot:2},409);
  assert.equal((await a.req('/members')).members.length,3);
  assert.deepEqual((await a.req('/categories')).categories.map(x=>x.name),['吃饭','洗澡','喝酒']);await a.req('/admin/categories',{name:'唱歌',icon:'🎤'});await b.req('/admin/categories',{name:'旅行',icon:'🚗'},403);assert.equal((await a.req('/categories')).categories.length,4);
- await b.req('/admin/settings',undefined,403);await publicClient.req('/activities',undefined,401);
+ await b.req('/admin/settings',undefined,403);await b.req('/admin/invite',{slot:2},403);await b.req('/admin/mail-test',{},403);await a.req('/admin/mail-test',{});await publicClient.req('/activities',undefined,401);
  await a.req('/activities',payload('跨站'),403,{Origin:'https://evil.test'});await a.req('/activities',payload('缺 CSRF'),403,{'X-CSRF-Token':'invalid'});
  console.log('PASS 初始化、邀请邮箱绑定及一次性、账号免密登录、直接创建、第四账号、自定义事项、越权及 CSRF');
- const first=await newActivity('三人通过');assert.equal((await detail(a,first)).activity.confirmed,0);
+ const first=await newActivity('三人通过');await a.req('/activities/'+first+'/calendar?v=1',undefined,409);await publicClient.req('/activities/'+first+'/calendar?v=1',undefined,401);assert.equal((await detail(a,first)).activity.confirmed,0);
  await b.req('/activities/'+first+'/edit',{...payload('越权编辑'),version:1},403);
  const results=await Promise.all([decide(a,first),decide(b,first),decide(c,first)]);
  assert.equal(results.length,3);const approved=await detail(a,first);assert.equal(approved.activity.status,'approved');assert.equal(approved.activity.confirmed,3);
- assert.equal(approved.events.filter(e=>e.kind==='approved').length,1);await decide(a,first,'confirm',1,409);
+ assert.equal(approved.events.filter(e=>e.kind==='approved').length,1);
+ const download=await fetch(base+'/activities/'+first+'/calendar?v=1',{headers:{Cookie:a.cookie}});assert.equal(download.status,200);assert.match(download.headers.get('content-type'),/text\/calendar/);assert.match(await download.text(),/SUMMARY:三人通过/);await a.req('/activities/'+first+'/calendar?v=2',undefined,409);await decide(a,first,'confirm',1,409);
  const reject=await newActivity('拒绝');await decide(b,reject,'reject');assert.equal((await detail(a,reject)).activity.status,'rejected');await decide(c,reject,'confirm',1,409);
  await a.req('/activities/'+reject+'/edit',{...payload('不能修改'),version:1},409);
  const edit=await newActivity('改期');await decide(a,edit);await a.req('/activities/'+edit+'/edit',{...payload('新版本'),version:1});
@@ -85,27 +97,28 @@ try{
  assert.ok((await a.req('/admin/outbox')).logs.some(j=>j.result==='sent'));
  await a.req('/admin/webhook',{action:'disable'});const disabled=await newActivity('停用');const de=(await detail(a,disabled)).events;assert.equal((await a.req('/admin/outbox')).jobs.filter(j=>j.channel==='wechat'&&de.some(e=>e.id===j.event_id)).length,0);
  await a.req('/admin/mail',{sender_email:'oa@example.invalid',sender_name:'难聚三人',subject:'{{title}} · {{name}}',template:'{{link}} {{event}}'});
- assert.equal((await a.req('/admin/settings')).mail_sender_email,'oa@example.invalid');
+ assert.equal((await a.req('/admin/settings')).mail_sender_email,'oa@example.invalid');assert.match((await a.req('/admin/settings')).mail_approved_body,/全|均已同意/);
  console.log('PASS Webhook 校验、测试启用、三次确认及独立终态、失败退避重试补发、停用、邮件模板');
  assert.ok((await a.req('/activities/conflicts',payload('冲突核查'))).conflicts.length>0);
  const reminder=(await detail(a,first)).events;assert.ok(reminder.some(e=>e.kind==='reminder'));
  const forgot=await publicClient.req('/forgot',{email:memberB});await publicClient.req('/reset',{token:token(forgot.mockLink),password:'NewLocalPassword'});await publicClient.req('/reset',{token:token(forgot.mockLink),password:'NewLocalPassword'},400);await b.req('/activities',undefined,401);
  // Real Chromium UI: login link, dashboard, mobile overflow, create form, detail and admin.
- browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||await bundledChromium.executablePath(),headless:true,args:[...bundledChromium.args.filter(x=>x!=='--disable-web-security'),'--no-sandbox']});
  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,deviceScaleFactor:1});
  page.on('pageerror',e=>console.error('Browser page error:',e.message));page.on('response',async r=>{if(r.url().includes('/api/login-account'))console.log('Browser login status',r.status(),r.status()===200?'':await r.text())});
- await page.goto(origin+'/login');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();await page.getByLabel('登录账号',{exact:true}).fill(accountA);await page.getByLabel('管理员密码（普通成员无需填写）').fill(password);
- await page.getByRole('button',{name:'登录',exact:true}).click();
+ await page.goto(origin+'/login');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();await page.getByLabel('登录账号',{exact:true}).fill(accountA);assert.equal(await page.locator('input[type=password]').count(),0);await page.getByRole('button',{name:'切换管理员登录'}).click();await page.getByLabel('管理员密码',{exact:true}).fill(password);
+ await page.getByRole('button',{name:'管理员登录',exact:true}).click();
  try{await page.getByRole('heading',{name:'你好，管理员'}).waitFor({timeout:10000})}catch(e){console.error('Browser login page:',await page.locator('body').innerText());await page.screenshot({path:'/tmp/oa-login-error.png'});throw e}
  for(const path of ['/','/new','/activity/'+first,'/calendar','/history','/profile','/admin']){
   await page.goto(origin+path);await page.locator('.main h1').waitFor();await page.waitForTimeout(150);
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1);
   assert.equal(overflow,false,'mobile overflow '+path);
  }
+ await page.goto(origin+'/activity/'+first+'?v=1&calendar=1');await page.getByRole('link',{name:'添加到日历'}).waitFor();const downloadPromise=page.waitForEvent('download');await page.getByRole('link',{name:'添加到日历'}).click();assert.match((await downloadPromise).suggestedFilename(),/\.ics$/);
  await page.goto(origin+'/new');await page.getByLabel('活动名称').fill('浏览器端到端');await page.getByLabel('开始时间（北京时间）').fill(new Date(Date.now()+48*3600000).toISOString().slice(0,16));await page.getByLabel('地点',{exact:true}).fill('浏览器测试地点');await page.getByRole('button',{name:'提交申请'}).click();
  await page.getByRole('heading',{name:'审批详情'}).waitFor();await page.getByRole('button',{name:'确认参加'}).click();await page.getByText('已确认',{exact:true}).waitFor();
  await page.screenshot({path:'/tmp/oa-mobile-detail.png',fullPage:true});
  await page.setViewportSize({width:1280,height:900});await page.goto(origin+'/');await page.getByRole('heading',{name:'你好，管理员'}).waitFor();await page.screenshot({path:'/tmp/oa-desktop.png',fullPage:true});
- console.log('PASS 密码重置一次性、会话撤销、真实 Chromium 移动端七页无横向溢出、创建及确认');
+ await page.goto(origin+'/profile');await page.getByRole('button',{name:'退出登录'}).click();await page.waitForURL(origin+'/');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();assert.equal(await page.locator('input[type=password]').count(),0);
+ console.log('PASS 邀请注册、自动跳转、管理员切换、日历下载、退出首页；密码重置一次性、会话撤销、真实 Chromium 移动端七页无横向溢出、创建及确认');
 }catch(e){console.error(e);process.exitCode=1}
 finally{await browser?.close();worker?.kill('SIGTERM');await wait(500);await rm(storage,{recursive:true,force:true});}
