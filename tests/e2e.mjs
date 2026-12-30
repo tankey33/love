@@ -24,8 +24,8 @@ class Client{
 const token=link=>new URLSearchParams(new URL(link).hash.slice(1)).get('token');
 const a=new Client(),b=new Client(),c=new Client(),publicClient=new Client();
 const adminEmail='admin@example.invalid',memberB='b@example.invalid',memberC='c@example.invalid';
-const password='local-only-passphrase-123';
-const accountA='AdminTestAccount-1234567890',accountB='MemberBTestAccount-1234567890',accountC='MemberCTestAccount-1234567890';
+const password='Abcdef';
+const accountA='tankey',accountB='memberB',accountC='memberC';
 async function magic(client,email){const r=await publicClient.req('/login-link',{email});await client.req('/magic',{token:token(r.mockLink)});return r;}
 function payload(name,opts={}){return {name,category:'吃饭',start_at:Date.now()+3600000,end_at:Date.now()+7200000,location:'本地测试地点',budget:100,budget_type:'person',notes:'模拟活动',...opts}}
 const decide=(client,id,decision='confirm',version=1,expect=200)=>client.req('/activities/'+id+'/decision',{decision,version},expect);
@@ -37,8 +37,10 @@ try{
  let logs='';worker.stdout.on('data',d=>logs+=d);worker.stderr.on('data',d=>logs+=d);
  let ready=false;for(let i=0;i<100;i++){try{const r=await fetch(base+'/setup');if(r.ok){ready=true;break}}catch{}await wait(200)}
  assert.ok(ready,logs);const setupStatus=await publicClient.req('/setup');assert.deepEqual(setupStatus,{initialized:false,mock:true},logs);
+ for(const bad of ['Abcde','abcdef','ABCDEF']) await publicClient.req('/setup',{code:'local-setup-change-me',email:adminEmail,name:'管理员',password:bad,account:accountA},400);
  const setup=await publicClient.req('/setup',{code:'local-setup-change-me',email:adminEmail,name:'管理员',password,account:accountA});
- assert.ok(setup.message);await a.req('/login-account',{account:accountA});
+ assert.ok(setup.message);await publicClient.req('/login-account',{account:accountA},401);await publicClient.req('/login-account',{account:accountA,password:'WrongA'},401);await a.req('/login-account',{account:accountA,password});
+ assert.equal((await publicClient.req('/login-link',{email:adminEmail})).mockLink,undefined);
  await publicClient.req('/setup',{code:'local-setup-change-me',email:'other@example.invalid',name:'其他',password,account:accountA},409);
  const inv=await a.req('/admin/invite',{slot:2,email:memberB});
  await publicClient.req('/register',{token:token(inv.mockLink),name:'成员乙',password,account:accountB});
@@ -87,12 +89,12 @@ try{
  console.log('PASS Webhook 校验、测试启用、三次确认及独立终态、失败退避重试补发、停用、邮件模板');
  assert.ok((await a.req('/activities/conflicts',payload('冲突核查'))).conflicts.length>0);
  const reminder=(await detail(a,first)).events;assert.ok(reminder.some(e=>e.kind==='reminder'));
- const forgot=await publicClient.req('/forgot',{email:memberB});await publicClient.req('/reset',{token:token(forgot.mockLink),password:'new-local-password-123'});await publicClient.req('/reset',{token:token(forgot.mockLink),password:'new-local-password-123'},400);await b.req('/activities',undefined,401);
+ const forgot=await publicClient.req('/forgot',{email:memberB});await publicClient.req('/reset',{token:token(forgot.mockLink),password:'NewLocalPassword'});await publicClient.req('/reset',{token:token(forgot.mockLink),password:'NewLocalPassword'},400);await b.req('/activities',undefined,401);
  // Real Chromium UI: login link, dashboard, mobile overflow, create form, detail and admin.
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||await bundledChromium.executablePath(),headless:true,args:[...bundledChromium.args.filter(x=>x!=='--disable-web-security'),'--no-sandbox']});
  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,deviceScaleFactor:1});
  page.on('pageerror',e=>console.error('Browser page error:',e.message));page.on('response',async r=>{if(r.url().includes('/api/login-account'))console.log('Browser login status',r.status(),r.status()===200?'':await r.text())});
- await page.goto(origin+'/login');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();await page.getByLabel('登录账号',{exact:true}).fill(accountA);
+ await page.goto(origin+'/login');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();await page.getByLabel('登录账号',{exact:true}).fill(accountA);await page.getByLabel('管理员密码（普通成员无需填写）').fill(password);
  await page.getByRole('button',{name:'登录',exact:true}).click();
  try{await page.getByRole('heading',{name:'你好，管理员'}).waitFor({timeout:10000})}catch(e){console.error('Browser login page:',await page.locator('body').innerText());await page.screenshot({path:'/tmp/oa-login-error.png'});throw e}
  for(const path of ['/','/new','/activity/'+first,'/calendar','/history','/profile','/admin']){

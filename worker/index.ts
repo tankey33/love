@@ -11,8 +11,8 @@ const fail=(status:ApiError['status'],msg:string):never=>{throw new ApiError(sta
 const body=async(c:C):Promise<Record<string,unknown>>=>{if(!c.req.header('content-type')?.startsWith('application/json'))return fail(400,'请求格式不正确');try{const v=await c.req.json();if(!v||typeof v!=='object'||Array.isArray(v))return fail(400,'请求格式不正确');return v;}catch{return fail(400,'请求格式不正确')}};
 const str=(v:unknown,name:string,max=200,min=1)=>{if(typeof v!=='string'||v.trim().length<min||v.trim().length>max)return fail(400,name+'格式不正确');return v.trim()};
 const email=(v:unknown)=>{const e=str(v,'邮箱',254).toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))return fail(400,'邮箱格式不正确');return e};
-const account=(v:unknown)=>{const a=str(v,'登录账号',128,20);if(!/^[A-Za-z0-9_-]+$/.test(a)||!/[A-Za-z]/.test(a)||!/[0-9]/.test(a))return fail(400,'账号须为至少 20 位字母数字组合，可包含 - 或 _');return a};
-const pwd=(v:unknown)=>{if(typeof v!=='string'||v.length<10||v.length>128)return fail(400,'密码须为 10–128 个字符');return v};
+const account=(v:unknown)=>{const a=str(v,'登录账号',32,3);if(!/^[A-Za-z0-9_-]+$/.test(a))return fail(400,'账号须为 3–32 位字母、数字、- 或 _');return a};
+const pwd=(v:unknown)=>{if(typeof v!=='string'||v.length<6||v.length>128||!/[A-Z]/.test(v)||!/[a-z]/.test(v))return fail(400,'密码须为 6–128 个字符，并包含大小写英文字母');return v};
 const integer=(v:unknown,label:string,min:number,max:number)=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<min||v>max)return fail(400,label+'不正确');return v};
 const safeUser=(u:User)=>({id:u.id,slot:u.slot,name:u.name,email:u.email,role:u.role,verified:u.verified,must_change_password:!!u.must_change_password,verification_method:u.verification_method,login_account_hint:u.login_account_hint});
 const auth=(c:C)=>c.get('auth');
@@ -60,10 +60,10 @@ app.post('/api/setup',async c=>{
  await limit(c,'setup:'+ip(c),5);const b=await body(c);
  if(!c.env.SETUP_CODE||!equals(await hash(str(b.code,'初始化码',300)),await hash(c.env.SETUP_CODE)))fail(403,'初始化码错误');
  const s=await q(c.env,'SELECT initialized FROM settings WHERE id=1').first<Settings>();if(s?.initialized)fail(409,'初始化入口已永久关闭');
- const e=email(b.email),name=str(b.name,'姓名',40),login=account(b.account),p=typeof b.password==='string'&&b.password?pwd(b.password):random(),id=crypto.randomUUID(),sa=salt(),ph=await passwordHash(p,sa,c.env.PASSWORD_PEPPER),ah=await hash(login);
+ const e=email(b.email),name=str(b.name,'姓名',40),login=account(b.account),p=pwd(b.password),id=crypto.randomUUID(),sa=salt(),ph=await passwordHash(p,sa,c.env.PASSWORD_PEPPER),ah=await hash(login);
  try{await c.env.DB.batch([q(c.env,`INSERT INTO users(id,slot,email,name,role,password_hash,salt,created_at,verified,verification_method,login_account_hash,login_account_hint) SELECT ?,1,?,?,'admin',?,?,?,1,'admin',?,? FROM settings WHERE id=1 AND initialized=0`,id,e,name,ph,sa,now(),ah,login.slice(-4)),q(c.env,'UPDATE settings SET initialized=1 WHERE id=1 AND initialized=0'),audit(c.env,id,'setup',id)]);}catch{return fail(409,'初始化入口已关闭')}
  if(!await q(c.env,'SELECT id FROM users WHERE id=?',id).first())fail(409,'初始化入口已关闭');
- return c.json({message:'管理员已建立，请使用分配的私密账号登录。'});
+ return c.json({message:'管理员已建立，请使用账号和密码登录。'});
 });
 app.post('/api/verify',async c=>{
  await limit(c,'verify:'+ip(c),20);const b=await body(c),h=await hash(str(b.token,'令牌',128)),claim=random(),t=now();
@@ -85,12 +85,17 @@ app.post('/api/register',async c=>{
 });
 app.post('/api/login-account',async c=>{
  const b=await body(c),login=account(b.account),h=await hash(login);await limit(c,'account-ip:'+ip(c),30);await limit(c,'account:'+h,5);
- const u=await q(c.env,'SELECT * FROM users WHERE login_account_hash=? AND verified=1',h).first<User>();
- if(!u)return fail(401,'账号不正确');await audit(c.env,u.id,'account_login',u.id).run();return createSession(c,u);
+ const u=await q(c.env,'SELECT * FROM users WHERE login_account_hash=? AND verified=1',h).first<User&{password_hash:string;salt:string}>();
+ if(!u)return fail(401,'账号或密码不正确');
+ if(u.role==='admin'){
+  if(typeof b.password!=='string'||!b.password)return fail(401,'管理员须输入密码');
+  if(b.password.length>128||!equals(await passwordHash(b.password,u.salt,c.env.PASSWORD_PEPPER),u.password_hash))return fail(401,'账号或密码不正确');
+ }
+ await audit(c.env,u.id,'account_login',u.id).run();return createSession(c,u);
 });
 app.post('/api/login-link',async c=>{
  const b=await body(c),e=email(b.email);await limit(c,'magic-ip:'+ip(c),20);await limit(c,'magic-email:'+e,5);
- const u=await q(c.env,'SELECT id FROM users WHERE email=?',e).first();const message='如账号已存在，将收到一次性登录链接。';
+ const u=await q(c.env,"SELECT id FROM users WHERE email=? AND role='member'",e).first();const message='如成员账号已存在，将收到一次性登录链接。' ;
  if(!u)return c.json({message});
  const raw=random(),h=await hash(raw),t=now();
  await c.env.DB.batch([q(c.env,'UPDATE login_links SET used_at=? WHERE email=? AND used_at IS NULL',t,e),q(c.env,'INSERT INTO login_links(hash,email,expires_at,created_at) VALUES(?,?,?,?)',h,e,t+15*MIN,t)]);
@@ -103,7 +108,7 @@ app.post('/api/magic',async c=>{
  const r=await c.env.DB.batch([q(c.env,'UPDATE login_links SET used_at=?,claim=? WHERE hash=? AND used_at IS NULL AND expires_at>?',t,claim,h,t),q(c.env,"UPDATE users SET verified=1,verification_method='email',must_change_password=0 WHERE email=(SELECT email FROM login_links WHERE hash=? AND claim=?)",h,claim)]);
  if(!r[0].meta.changes)return fail(400,'登录链接无效或已使用');
  const u=await q(c.env,'SELECT u.* FROM users u JOIN login_links l ON l.email=u.email WHERE l.hash=? AND l.claim=?',h,claim).first<User>();
- if(!u)return fail(400,'账号不存在');await audit(c.env,u.id,'passwordless_login',u.id).run();return createSession(c,u);
+ if(!u||u.role!=='member')return fail(400,'登录链接无效');await audit(c.env,u.id,'passwordless_login',u.id).run();return createSession(c,u);
 });
 app.post('/api/login',async c=>{
  const b=await body(c),e=email(b.email),p=pwd(b.password);await limit(c,'login-ip:'+ip(c),30);await limit(c,'login-email:'+e,5);
@@ -130,7 +135,7 @@ app.post('/api/logout',async c=>{await q(c.env,'DELETE FROM sessions WHERE hash=
 app.get('/api/members',async c=>c.json({members:(await q(c.env,'SELECT id,slot,name,email,role,verified,must_change_password,verification_method,login_account_hint FROM users ORDER BY slot').all<User>()).results}));
 app.post('/api/profile',async c=>{const b=await body(c),u=auth(c),name=str(b.name,'姓名',40);await c.env.DB.batch([q(c.env,'UPDATE users SET name=? WHERE id=?',name,u.id),audit(c.env,u.id,'profile',u.id)]);return c.json({ok:true})});
 app.post('/api/password',async c=>{
- const b=await body(c),u=auth(c);await limit(c,'password:'+u.id,5);const p=pwd(b.current),next=pwd(b.password);
+ const b=await body(c),u=auth(c);await limit(c,'password:'+u.id,5);const p=typeof b.current==='string'&&b.current.length<=128?b.current:fail(400,'当前密码格式不正确'),next=pwd(b.password);
  if(p===next)fail(400,'新密码必须与当前密码不同');
  const row=await q(c.env,'SELECT password_hash,salt FROM users WHERE id=?',u.id).first<{password_hash:string;salt:string}>();
  if(!row||!equals(await passwordHash(p,row.salt,c.env.PASSWORD_PEPPER),row.password_hash))fail(403,'当前密码错误');
