@@ -60,7 +60,8 @@ export async function dispatch(env:Env,limit=20) {
           const approved=row.kind==='approved';
           const subject=render(approved?(cfg?.mail_approved_subject??approvedSubject):(cfg?.mail_subject??'【难聚三人】{{title}} · {{name}}'));
           const text=render(approved?(cfg?.mail_approved_body??approvedBody):(cfg?.mail_body??message));
-          await mailer(env).send({to:row.recipient,subject,text:approved?text+'\n添加到日历：'+calendarLink:text,...(approved?{html:approvedEmailHtml(text,calendarLink)}:{}),idempotency:'oa-event-'+row.id});
+          const mapText='地图导航（选择已安装的地图 App）：\n'+mapLinks(s.location);const mailText=(text.includes(mapLinks(s.location))?text:text+'\n\n'+mapText)+(approved?'\n添加到日历：'+calendarLink:'');
+          await mailer(env).send({to:row.recipient,subject,text:mailText,...(approved?{html:approvedEmailHtml(mailText,calendarLink)}:{}),idempotency:'oa-event-'+row.id});
         }
         else{
           const settings=await q(env,'SELECT * FROM settings WHERE id=1').first<Settings>();
