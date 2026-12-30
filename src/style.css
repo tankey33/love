@@ -21,3 +21,31 @@
 .place-results small,.place-selected small,.place-address{display:block;overflow-wrap:anywhere;color:#687c73;font-weight:400}
 .place-hint,.place-selected{margin:0;font-size:.875rem}
 .place-selected{color:#234b3e}
+
+/* Shared responsive UI rhythm */
+:root{--control-gap:12px;--accent:var(--green);--surface-2:#edf4ef}
+button,.button{min-height:44px;line-height:1.4;gap:6px;max-width:100%}
+.form-actions,.toolbar,.calendar-head,.auth-links,.map-links{gap:var(--control-gap);flex-wrap:wrap}
+.form-actions>*{margin:0;min-width:0}
+.panel>.wide,.panel>.button.wide,.panel>button.wide{margin-top:12px}
+.action-box{display:grid;gap:12px}
+.action-box .form-actions{margin:0}
+.action-box>label,.action-box>.warning,.action-box>.error{margin:0}
+.place-picker,.place-search-row{gap:12px}
+.place-picker>.warning{margin:0}
+.map-links a{min-height:36px;line-height:1.4}
+.calendar-export,.invite-box,.smtp-settings{overflow-wrap:anywhere}
+.calendar-export{gap:12px}
+@media(max-width:768px){
+ .page-heading{flex-wrap:wrap;gap:12px}
+ .page-heading>.button{min-height:44px}
+ .form-actions{justify-content:stretch}
+ .form-actions>button,.form-actions>.button{flex:1 1 auto;white-space:normal}
+ .form-actions>.wide{flex-basis:100%}
+ .panel{padding:18px}
+ .form-grid{gap:16px}
+ .toolbar>*{min-width:0}
+ .main{padding-bottom:calc(95px + env(safe-area-inset-bottom))}
+ input,textarea,select{font-size:16px}
+}
+@media(max-width:360px){.panel{padding:14px}.form-actions>button,.form-actions>.button{flex-basis:100%}.stat span{white-space:normal}}
