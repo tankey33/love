@@ -11,7 +11,7 @@ test('parse AMap POIs with missing fields, invalid coordinates and duplicates',(
 });
 test('server calls fixed HTTPS endpoint and sanitizes upstream errors',async()=>{
  await searchPlaces('test-key','火锅 &x=1','扬州',async(url,options)=>{
-  assert.equal(url.origin,'https://restapi.amap.com');assert.equal(url.pathname,'/v3/place/text');assert.equal(url.searchParams.get('keywords'),'火锅 &x=1');assert.equal(url.searchParams.get('citylimit'),'true');assert.equal(options.redirect,'error');
+  assert.equal(url.origin,'https://restapi.amap.com');assert.equal(url.pathname,'/v3/place/text');assert.equal(url.searchParams.get('keywords'),'火锅 &x=1');assert.equal(url.searchParams.get('citylimit'),'true');assert.equal(options.redirect,'manual');
   return Response.json({status:'1',pois:[]})
  });
  await assert.rejects(searchPlaces('test-key','饭店','',async()=>{throw Error('test-key')}),e=>!e.message.includes('test-key')&&e.message.includes('无法连接'));
@@ -23,4 +23,12 @@ test('use GCJ-02 pins for AMap and Tencent; fall back to text for old activities
  assert.match(mapOptions(a)[2].url,/coord:32\.3,119\.2/);
  assert.match(mapOptions({location:'手动填写'})[0].url,/search\?keyword=/);
  assert.match(mapOptions(a)[3].url,/maps.apple.com\/\?q=/);
+});
+
+test('reject redirects without following and reject missing key',async()=>{
+ let calls=0;
+ await assert.rejects(searchPlaces('test-key','饭店','扬州',async()=>{calls++;return new Response(null,{status:302,headers:{location:'https://example.invalid/'}})}),/跳转/);
+ assert.equal(calls,1);
+ await assert.rejects(searchPlaces('','饭店','扬州',async()=>{throw Error('unexpected request')}),/尚未配置/);
+ await assert.rejects(searchPlaces('test-key','饭店','扬州',async()=>Response.json({status:'0',infocode:'10001',info:'secret'})),/10001/);
 });
