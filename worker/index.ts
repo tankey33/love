@@ -263,7 +263,7 @@ app.post('/api/admin/settings',async c=>{admin(c);const b=await body(c),m=intege
 app.post('/api/admin/mail',async c=>{
  admin(c);const b=await body(c),sender=b.sender_email?email(b.sender_email):null,name=str(b.sender_name,'发件名称',60),subject=str(b.subject,'邮件主题',200),template=str(b.template,'邮件模板',5000),approvedSub=str(b.approved_subject??approvedSubject,'通过邮件主题',200),approvedText=str(b.approved_template??approvedBody,'通过邮件模板',5000);
  if(/[\r\n<>]/.test(name)||/[\r\n]/.test(subject+approvedSub)||![template,approvedText].every(v=>v.includes('{{link}}')&&v.includes('{{event}}')))fail(400,'发件名称或模板不正确；正文须包含 {{link}} 和 {{event}}');
- const allowed=new Set(['recipient','title','name','number','version','creator','time','location','progress','status','actor','reason','link','event']);
+ const allowed=new Set(['recipient','title','name','number','version','creator','time','location','maps','progress','status','actor','reason','link','event']);
  for(const m of (subject+' '+template+' '+approvedSub+' '+approvedText).matchAll(/\{\{([^}]+)\}\}/g))if(!allowed.has(m[1]))fail(400,'模板含未知变量');
  const cfg=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();if(!cfg)return fail(503,'设置暂不可用');
  const provider=b.mail_provider??cfg.mail_provider;if(provider!=='resend'&&provider!=='smtp')return fail(400,'请选择邮件发送方式');
