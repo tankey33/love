@@ -1,5 +1,6 @@
+import {locationText,type LocationData} from '../shared/maps.ts';
 // RFC 5545 UTC events and UTF-8-safe folding (75 octets per content line).
-type CalendarEvent={id:string;number:string;version:number;name:string;location:string;notes:string;start_at:number;end_at:number|null;updated_at:number;creator_name:string};
+type CalendarEvent=LocationData&{id:string;number:string;version:number;name:string;notes:string;start_at:number;end_at:number|null;updated_at:number;creator_name:string};
 const utc=(time:number)=>new Date(time).toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z');
 const escapeText=(s:string)=>s.replace(/\\/g,'\\\\').replace(/\r\n|\r|\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,');
 function fold(line:string){
@@ -10,7 +11,7 @@ function fold(line:string){
 export function calendarFile(a:CalendarEvent,origin:string){
  const link=origin+'/activity/'+a.id+'?v='+a.version;
  const details=['难聚三人 · 全员通过','发起人：'+a.creator_name,'编号：'+a.number,a.notes?'备注：'+a.notes:'','详情：'+link].filter(Boolean).join('\n');
- const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Nanju Three//OA Calendar//CN','CALSCALE:GREGORIAN','METHOD:PUBLISH','BEGIN:VEVENT','UID:'+a.id+'@oa.itestv.com','SEQUENCE:'+a.version,'DTSTAMP:'+utc(a.updated_at),'LAST-MODIFIED:'+utc(a.updated_at),'DTSTART:'+utc(a.start_at),'DTEND:'+utc(a.end_at??a.start_at+3600000),'SUMMARY:'+escapeText(a.name),'LOCATION:'+escapeText(a.location),'DESCRIPTION:'+escapeText(details),'URL:'+link,'STATUS:CONFIRMED','END:VEVENT','END:VCALENDAR'];
+ const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Nanju Three//OA Calendar//CN','CALSCALE:GREGORIAN','METHOD:PUBLISH','BEGIN:VEVENT','UID:'+a.id+'@oa.itestv.com','SEQUENCE:'+a.version,'DTSTAMP:'+utc(a.updated_at),'LAST-MODIFIED:'+utc(a.updated_at),'DTSTART:'+utc(a.start_at),'DTEND:'+utc(a.end_at??a.start_at+3600000),'SUMMARY:'+escapeText(a.name),'LOCATION:'+escapeText(locationText(a)),'DESCRIPTION:'+escapeText(details),'URL:'+link,'STATUS:CONFIRMED','END:VEVENT','END:VCALENDAR'];
  return lines.map(fold).join('\r\n')+'\r\n';
 }
 export const approvedSubject='【难聚三人】全员同意 · {{name}}';

@@ -7,3 +7,5 @@ ENCRYPTION_KEY=local-encryption-key-change-me-at-least-32
 RESEND_API_KEY=
 # Optional initial SMTP secret. Admin UI can also store an encrypted authorization code.
 SMTP_PASSWORD=
+# Optional AMap Web Service key (production Worker Secret); local uses mock.
+AMAP_WEB_SERVICE_KEY=

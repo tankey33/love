@@ -1,0 +1,37 @@
+import {coordinatesValid,type Place} from '../shared/maps.ts';
+const clean=(x:unknown,max=160)=>typeof x==='string'?x.trim().slice(0,max):'';
+export function normalizePlaces(data:unknown):Place[]{
+ if(!data||typeof data!=='object')throw new Error('地图服务响应异常，请重试或手动填写地点');
+ const d=data as {status?:unknown;infocode?:unknown;pois?:unknown};
+ if(String(d.status)!=='1'){
+  const code=typeof d.infocode==='string'?d.infocode:'';
+  if(['10001','10002','10005','10007','10008','10009','10012','10013','10014','10015','10016','10097'].includes(code))throw new Error('高德地图授权或服务权限异常，请管理员检查 Web 服务 Key 配置');
+  if(['10003','10004','10010','10019','10020','10021','10044'].includes(code))throw new Error('高德地图查询额度或频率受限，请稍后重试');
+  throw new Error('高德地图查询失败，请重试或手动填写地点');
+ }
+ if(!Array.isArray(d.pois))return [];
+ const places:Place[]=[];const seen=new Set<string>();
+ for(const p of d.pois){
+  if(!p||typeof p!=='object')continue;
+  const id=clean(p.id,100),name=clean(p.name),point=clean(p.location,80).split(',');
+  if(point.length!==2||point.some(v=>!v.trim()))continue;
+  const [lng,lat]=point.map(Number);
+  if(!id||!name||seen.has(id)||!coordinatesValid(lng,lat))continue;
+  const parts=[p.pname,p.cityname,p.adname,p.address].map(x=>clean(x)).filter(Boolean);
+  const address=parts.reduce((s,v)=>s.includes(v)?s:s+v,'').slice(0,240);
+  places.push({id,name,address,lng,lat});seen.add(id);
+  if(places.length>=12)break;
+ }
+ return places;
+}
+export async function searchPlaces(key:string,keyword:string,city:string,request:typeof fetch=fetch){
+ const url=new URL('https://restapi.amap.com/v3/place/text');
+ url.search=new URLSearchParams({key,keywords:keyword,city,citylimit:city?'true':'false',offset:'12',page:'1',extensions:'base',output:'JSON'}).toString();
+ let data:unknown;
+ try{const res=await request(url,{redirect:'error',signal:AbortSignal.timeout(8000)});if(!res.ok)throw new Error();data=await res.json()}catch{throw new Error('无法连接高德地图，请稍后重试或手动填写地点')}
+ return normalizePlaces(data);
+}
+export function mockPlaces(keyword:string,city:string):Place[]{
+ if(keyword==='无结果测试')return [];
+ return [{id:'mock-poi-1',name:keyword+'（模拟地点）',address:(city||'扬州')+'市测试路 1 号',lng:119.412,lat:32.394},{id:'mock-poi-2',name:keyword+'（模拟分店）',address:(city||'扬州')+'市测试路 2 号',lng:119.42,lat:32.40}];
+}

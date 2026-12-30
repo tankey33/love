@@ -12,12 +12,3 @@ export const salt = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 async function aesKey(secret:string) { if(secret.length<32) throw new Error('ENCRYPTION_KEY must contain at least 32 characters'); return crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',enc.encode(secret)),{name:'AES-GCM'},false,['encrypt','decrypt']); }
 export async function encrypt(value:string,secret:string) { const iv=crypto.getRandomValues(new Uint8Array(12)); return hex(iv)+'.'+hex(await crypto.subtle.encrypt({name:'AES-GCM',iv},await aesKey(secret),enc.encode(value))); }
 export async function decrypt(value:string,secret:string) { const [iv,data]=value.split('.'); return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unhex(iv)},await aesKey(secret),unhex(data))); }
-export function webhookUrl(input:string) {
-  // Accept one standalone URL, or exactly one URL within a curl example. Never evaluate shell syntax.
-  const matches=input.trim().match(/https:\/\/[^\s"'<>\\]+/g);
-  if(!matches || matches.length!==1) throw new Error('请粘贴唯一的企业微信官方 Webhook URL');
-  const candidate=matches[0]; const u=new URL(candidate);
-  if(u.origin!=='https://qyapi.weixin.qq.com'||u.pathname!=='/cgi-bin/webhook/send'||u.username||u.password||u.hash||u.searchParams.size!==1||!/^[-a-zA-Z0-9_]{8,128}$/.test(u.searchParams.get('key')??'')||candidate!==u.href) throw new Error('仅允许企业微信官方机器人地址');
-  if(input.trim()!==candidate&&!/^curl(?:\s|$)/.test(input.trim())) throw new Error('请输入官方 URL 或 curl 示例');
-  return u.href;
-}

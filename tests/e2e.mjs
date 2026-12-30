@@ -84,14 +84,21 @@ try{
  const cancel=await newActivity('取消');await a.req('/activities/'+cancel+'/cancel',{version:1,reason:'测试原因'});assert.equal((await detail(a,cancel)).activity.status,'cancelled');
  const expire=await newActivity('过期',{deadline:Date.now()+1800});await wait(2100);assert.equal((await detail(a,expire)).activity.status,'expired');await decide(a,expire,'confirm',1,409);
  let jobs=(await a.req('/admin/outbox')).jobs;assert.equal(jobs.filter(j=>j.channel==='wechat').length,0);
- console.log('PASS 全员通过、并发、重复、拒绝、改期版本、取消、过期、群关闭');
- await a.req('/admin/webhook',{action:'save',webhook:'https://evil.test/cgi-bin/webhook/send?key=abcdefgh'},400);
- await a.req('/admin/webhook',{action:'save',webhook:'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=mock-key-123'});
- await a.req('/admin/webhook',{action:'enable'},409);
- await a.req('/admin/webhook',{action:'test'});await a.req('/admin/webhook',{action:'enable'});
- const wx=await newActivity('群通知');await decide(a,wx);await decide(b,wx);await decide(c,wx);
+ console.log('PASS 全员通过、并发、重复、拒绝、改期版本、取消、过期、仅邮件通知');
+ await a.req('/admin/webhook',{action:'save',webhook:'https://example.invalid'},404);
+ assert.ok(!Object.keys(await a.req('/admin/settings')).some(k=>k.startsWith('webhook')));
+ const wx=await newActivity('邮件通知');await decide(a,wx);await decide(b,wx);await decide(c,wx);
  const ev=(await detail(a,wx)).events;assert.equal(ev.filter(e=>e.kind==='confirmed').length,3);assert.equal(ev.filter(e=>e.kind==='approved').length,1);
- jobs=(await a.req('/admin/outbox')).jobs;const wxJobs=jobs.filter(j=>j.channel==='wechat'&&ev.some(e=>e.id===j.event_id));assert.equal(wxJobs.length,5);
+ jobs=(await a.req('/admin/outbox')).jobs;assert.ok(jobs.every(j=>j.channel==='email'));assert.equal(jobs.filter(j=>ev.some(e=>e.id===j.event_id)).length,15);
+ await publicClient.req('/locations/search?q=火锅',undefined,401);
+ await a.req('/locations/search?q=x',undefined,400);
+ const ps=(await a.req('/locations/search?q=火锅&city=扬州')).places;assert.equal(ps.length,2);assert.match(ps[0].address,/扬州/);
+ assert.equal((await a.req('/locations/search?q=无结果测试')).places.length,0);
+ const place=ps[0],pdata={location:place.name,location_address:place.address,location_lng:place.lng,location_lat:place.lat,location_poi_id:place.id};
+ const located=await newActivity('地图地点',pdata);let ld=await detail(a,located);assert.equal(ld.activity.location_address,place.address);assert.equal(ld.activity.location_lng,place.lng);assert.equal(JSON.parse(ld.events[0].snapshot).location_poi_id,place.id);
+ await a.req('/activities/'+located+'/edit',{...payload('手动改地点'),version:1});ld=await detail(a,located);assert.equal(ld.activity.location_lng,null);assert.equal(ld.versions[1].location_lng,place.lng);
+ await a.req('/activities',payload('非法坐标',{...pdata,location_lat:999}),400);
+ console.log('PASS 地点检索鉴权、模拟结果、地点坐标保存、历史版本、非法坐标拒绝、移除群通知');
  await a.req('/admin/mock-run',{fail:true});jobs=(await a.req('/admin/outbox')).jobs;
  assert.ok(jobs.some(j=>j.attempts===1&&j.state==='pending'&&j.last_error==='mock failure'&&j.next_at>Date.now()));
  assert.equal((await detail(a,wx)).activity.status,'approved');
@@ -99,7 +106,6 @@ try{
  jobs=(await a.req('/admin/outbox')).jobs;const failed=jobs.find(j=>j.state==='failed');assert.ok(failed);
  await a.req('/admin/outbox/'+failed.id+'/retry',{});await a.req('/admin/mock-run',{retryNow:true});
  assert.ok((await a.req('/admin/outbox')).logs.some(j=>j.result==='sent'));
- await a.req('/admin/webhook',{action:'disable'});const disabled=await newActivity('停用');const de=(await detail(a,disabled)).events;assert.equal((await a.req('/admin/outbox')).jobs.filter(j=>j.channel==='wechat'&&de.some(e=>e.id===j.event_id)).length,0);
  await a.req('/admin/mail',{sender_email:'oa@example.invalid',sender_name:'难聚三人',subject:'{{title}} · {{name}}',template:'{{link}} {{event}}'});
  assert.equal((await a.req('/admin/settings')).mail_sender_email,'oa@example.invalid');assert.match((await a.req('/admin/settings')).mail_approved_body,/全|均已同意/);
  const smtp={sender_email:'sender@example.com',sender_name:'难聚三人',subject:'{{title}} · {{name}}',template:'{{link}} {{event}}',mail_provider:'smtp',smtp_host:'smtp.exmail.qq.com',smtp_port:465,smtp_security:'tls',smtp_user:'sender@example.com',smtp_password:'local-mock-auth-code'};
@@ -107,7 +113,7 @@ try{
  await a.req('/admin/mail',smtp);const mailSettings=await a.req('/admin/settings');assert.equal(mailSettings.mail_provider,'smtp');assert.equal(mailSettings.smtp_configured,true);assert.equal(mailSettings.smtp_password_source,'encrypted');assert.ok(!JSON.stringify(mailSettings).includes(smtp.smtp_password));assert.ok(!('smtp_password_cipher' in mailSettings));
  await a.req('/admin/mail',{...smtp,smtp_password:''});await a.req('/admin/mail',{...smtp,smtp_host:'smtp.example.com',smtp_password:''},400);await a.req('/admin/mail-test',{});
  console.log('PASS SMTP 配置、密钥脱敏、禁止不安全主机和端口、换服务器重新授权、模拟发信');
- console.log('PASS Webhook 校验、测试启用、三次确认及独立终态、失败退避重试补发、停用、邮件模板');
+ console.log('PASS 三次确认及独立终态、失败退避重试补发、邮件模板');
  assert.ok((await a.req('/activities/conflicts',payload('冲突核查'))).conflicts.length>0);
  const reminder=(await detail(a,first)).events;assert.ok(reminder.some(e=>e.kind==='reminder'));
  const forgot=await publicClient.req('/forgot',{email:memberB});await publicClient.req('/reset',{token:token(forgot.mockLink),password:'NewLocalPassword'});await publicClient.req('/reset',{token:token(forgot.mockLink),password:'NewLocalPassword'},400);await b.req('/activities',undefined,401);
@@ -123,8 +129,8 @@ try{
   assert.equal(overflow,false,'mobile overflow '+path);
  }
  await page.goto(origin+'/activity/'+first+'?v=1&calendar=1');await page.getByRole('link',{name:'添加到日历'}).waitFor();const downloadPromise=page.waitForEvent('download');await page.getByRole('link',{name:'添加到日历'}).click();assert.match((await downloadPromise).suggestedFilename(),/\.ics$/);
- await page.goto(origin+'/new');await page.getByLabel('活动名称').fill('浏览器端到端');await page.getByLabel('开始时间（北京时间）').fill(new Date(Date.now()+48*3600000).toISOString().slice(0,16));await page.getByLabel('地点',{exact:true}).fill('浏览器测试地点');await page.getByRole('button',{name:'提交申请'}).click();
- await page.getByRole('heading',{name:'审批详情'}).waitFor();await page.getByRole('button',{name:'确认参加'}).click();await page.getByText('已确认',{exact:true}).waitFor();
+ await page.goto(origin+'/admin');await page.getByRole('heading',{name:'管理员设置'}).waitFor();assert.equal(await page.getByText('企业微信通知',{exact:true}).count(),0);await page.goto(origin+'/new');await page.getByLabel('活动名称').fill('浏览器端到端');await page.getByLabel('开始时间（北京时间）').fill(new Date(Date.now()+48*3600000).toISOString().slice(0,16));await page.getByLabel('地点',{exact:true}).fill('浏览器测试地点');await page.getByRole('button',{name:/浏览器测试地点（模拟地点）/}).click();await page.getByText('✓ 已选择地点',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1),false);await page.getByRole('button',{name:'提交申请'}).click();
+ await page.getByRole('heading',{name:'审批详情'}).waitFor();await page.getByText('扬州市测试路 1 号',{exact:true}).waitFor();assert.match(await page.getByRole('link',{name:'高德地图',exact:true}).getAttribute('href'),/marker\?position=/);await page.getByRole('button',{name:'确认参加'}).click();await page.getByText('已确认',{exact:true}).waitFor();
  await page.screenshot({path:'/tmp/oa-mobile-detail.png',fullPage:true});
  await page.setViewportSize({width:1280,height:900});await page.goto(origin+'/');await page.getByRole('heading',{name:'你好，管理员'}).waitFor();await page.screenshot({path:'/tmp/oa-desktop.png',fullPage:true});
  await page.goto(origin+'/profile');await page.getByRole('button',{name:'退出登录'}).click();await page.waitForURL(origin+'/');await page.getByRole('heading',{name:'登录',exact:true}).waitFor();assert.equal(await page.locator('input[type=password]').count(),0);

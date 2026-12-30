@@ -1,8 +1,10 @@
 import {Hono} from 'hono';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import type {Context} from 'hono';
-import {hash,random,salt,passwordHash,equals,encrypt,decrypt,webhookUrl} from './security';
-import {mailer,sendWechat,housekeeping,dispatch,mailConfigured,smtpConfigured} from './notifications';
+import {hash,random,salt,passwordHash,equals,encrypt} from './security';
+import {mailer,housekeeping,dispatch,mailConfigured,smtpConfigured} from './notifications';
+import {coordinatesValid} from '../shared/maps';
+import {searchPlaces,mockPlaces} from './places';
 import {smtpHost,smtpPort} from './smtp';
 import {safeMailError,mailErrorMessage} from './mail-errors';
 import {calendarFile,approvedSubject,approvedBody} from './calendar';
@@ -196,6 +198,13 @@ app.post('/api/admin/invite',async c=>{
  if(e){try{await mailer(c.env).send({to:e,subject:'【难聚三人】成员邀请',text:'请填写姓名、登录账号和邮箱完成注册。邀请链接仅可使用一次，48 小时内有效。\n'+inviteLink});message=MOCK(c.env)?'模拟邀请已发送，可复制链接。':'邀请邮件已提交发送，也可复制链接。';}catch{message='邀请链接已生成，但邮件发送失败。请复制链接私发给成员。'}}
  return c.json({message,inviteLink,expires_at,...(MOCK(c.env)?{mockLink:inviteLink}:{})});
 });
+app.get('/api/locations/search',async c=>{
+ const keyword=str(c.req.query('q'),'地点关键词',100,2),city=str(c.req.query('city')??'扬州','城市',40,0);
+ await limit(c,'locations:'+auth(c).id,35,MIN);
+ if(MOCK(c.env))return c.json({places:mockPlaces(keyword,city),mock:true});
+ if(!c.env.AMAP_WEB_SERVICE_KEY)return fail(503,'地图搜索尚未配置，请管理员添加 AMAP_WEB_SERVICE_KEY；仍可手动填写地点');
+ try{return c.json({places:await searchPlaces(c.env.AMAP_WEB_SERVICE_KEY,keyword,city),mock:false})}catch(e){return fail(503,(e as Error).message)}
+});
 app.get('/api/categories',async c=>c.json({categories:(await q(c.env,'SELECT id,name,icon FROM categories ORDER BY id').all()).results}));
 app.post('/api/admin/categories',async c=>{admin(c);const b=await body(c),name=str(b.name,'事项名称',20),icon=str(b.icon,'emoji',16);if(!/\p{Extended_Pictographic}/u.test(icon)||/[a-zA-Z\u4e00-\u9fff]/.test(icon))fail(400,'请输入 emoji 图标');try{await c.env.DB.batch([q(c.env,'INSERT INTO categories(name,icon,created_at) VALUES(?,?,?)',name,icon,now()),audit(c.env,auth(c).id,'category_added',name)]);}catch{return fail(409,'事项名称已经存在')}return c.json({ok:true})});
 async function fields(env:Env,b:Record<string,unknown>){
@@ -204,7 +213,10 @@ async function fields(env:Env,b:Record<string,unknown>){
  const t=now(),start=integer(b.start_at,'开始时间',t+1,4102444800000),end=b.end_at==null?null:integer(b.end_at,'结束时间',start+1,4102444800000),deadline=b.deadline==null?start:integer(b.deadline,'确认截止',t+1,start);
  const budget=b.budget==null?null:typeof b.budget==='number'&&Number.isFinite(b.budget)&&b.budget>=0&&b.budget<=10000000?b.budget:fail(400,'预算不正确');
  const budgetType=budget===null?null:(b.budget_type==='person'||b.budget_type==='total'?b.budget_type:fail(400,'请选择预算类型'));
- return {category:'自定义',label:cat.name,icon:cat.icon,name:str(b.name,'活动名称',80),start,end,location:str(b.location,'地点',160),budget,budgetType,notes:b.notes==null?'':str(b.notes,'备注',1000,0),deadline};
+ const address=str(b.location_address??'','地点地址',240,0),poi=b.location_poi_id==null?null:str(b.location_poi_id,'地点编号',100);
+ const lng=b.location_lng??null,lat=b.location_lat??null;
+ if((lng!==null||lat!==null||poi!==null)&&(!coordinatesValid(lng,lat)||!poi))return fail(400,'地点坐标不正确，请重新选择');
+ return {address,poi,lng:lng as number|null,lat:lat as number|null,category:'自定义',label:cat.name,icon:cat.icon,name:str(b.name,'活动名称',80),start,end,location:str(b.location,'地点',160),budget,budgetType,notes:b.notes==null?'':str(b.notes,'备注',1000,0),deadline};
 }
 async function getActivity(c:C,id:string){const a=await q(c.env,'SELECT a.* FROM activity_current a JOIN participants p ON p.activity_id=a.id WHERE a.id=? AND p.user_id=?',id,auth(c).id).first<Activity>();if(!a)return fail(404,'活动不存在');return a}
 async function conflicts(env:Env,start:number,end:number|null,id=''){return (await q(env,"SELECT id,name,start_at,end_at FROM activity_current WHERE status='approved' AND id<>? AND start_at<=? AND coalesce(end_at,start_at)>=?",id,end??start,start).all()).results}
@@ -216,7 +228,7 @@ app.post('/api/activities',async c=>{
  const result=await c.env.DB.batch([
   q(c.env,`INSERT INTO activities(id,number,creator_id,status,mutation,created_at,updated_at) SELECT ?,?,?,'pending',?,?,? WHERE (SELECT count(*) FROM users WHERE verified=1 AND must_change_password=0)=3`,id,num,u.id,id,t,t),
   q(c.env,'INSERT INTO participants(activity_id,user_id) SELECT ?,id FROM users WHERE verified=1 AND EXISTS(SELECT 1 FROM activities WHERE id=?)',id,id),
-  q(c.env,'INSERT INTO versions(activity_id,version,category,name,start_at,end_at,location,budget,budget_type,notes,deadline,created_at,category_label,category_icon) SELECT ?,1,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM activities WHERE id=?)',id,f.category,f.name,f.start,f.end,f.location,f.budget,f.budgetType,f.notes,f.deadline,t,f.label,f.icon,id)
+  q(c.env,'INSERT INTO versions(activity_id,version,category,name,start_at,end_at,location,budget,budget_type,notes,deadline,created_at,category_label,category_icon,location_address,location_lng,location_lat,location_poi_id) SELECT ?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM activities WHERE id=?)',id,f.category,f.name,f.start,f.end,f.location,f.budget,f.budgetType,f.notes,f.deadline,t,f.label,f.icon,f.address,f.lng,f.lat,f.poi,id)
  ]);
  if(!result[0].meta.changes)fail(409,'须三名成员均注册并验证后才能发起');
  return c.json({id,number:num,conflicts:await conflicts(c.env,f.start,f.end,id)},201);
@@ -250,7 +262,7 @@ app.post('/api/activities/:id/edit',async c=>{
  if(a.creator_id!==auth(c).id)fail(403,'仅发起人可以修改');await expire(c.env);
  const r=await c.env.DB.batch([
  q(c.env,`UPDATE activities SET version=version+1,status='pending',mutation=?,updated_at=? WHERE id=? AND creator_id=? AND version=? AND status IN('pending','reviewing','approved') AND id IN(SELECT id FROM activity_current WHERE start_at>?)`,mutation,t,a.id,auth(c).id,version,t),
- q(c.env,'INSERT INTO versions(activity_id,version,category,name,start_at,end_at,location,budget,budget_type,notes,deadline,created_at,category_label,category_icon) SELECT id,version,?,?,?,?,?,?,?,?,?,?,?,? FROM activities WHERE id=? AND mutation=?',f.category,f.name,f.start,f.end,f.location,f.budget,f.budgetType,f.notes,f.deadline,t,f.label,f.icon,a.id,mutation)
+ q(c.env,'INSERT INTO versions(activity_id,version,category,name,start_at,end_at,location,budget,budget_type,notes,deadline,created_at,category_label,category_icon,location_address,location_lng,location_lat,location_poi_id) SELECT id,version,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM activities WHERE id=? AND mutation=?',f.category,f.name,f.start,f.end,f.location,f.budget,f.budgetType,f.notes,f.deadline,t,f.label,f.icon,f.address,f.lng,f.lat,f.poi,a.id,mutation)
  ]);
  if(!r[0].meta.changes)fail(409,'活动已开始、结束或版本已失效');return c.json({ok:true,conflicts:await conflicts(c.env,f.start,f.end,a.id)});
 });
@@ -258,7 +270,7 @@ app.post('/api/activities/:id/cancel',async c=>{
  const a=await getActivity(c,c.req.param('id')),b=await body(c),reason=str(b.reason,'取消原因',300),version=integer(b.version,'版本',1,1000000),t=now();if(a.creator_id!==auth(c).id)fail(403,'仅发起人可以取消');await expire(c.env);
  const r=await q(c.env,`UPDATE activities SET status='cancelled',cancel_reason=?,updated_at=? WHERE id=? AND creator_id=? AND version=? AND status IN('pending','reviewing','approved') AND id IN(SELECT id FROM activity_current WHERE start_at>?)`,reason,t,a.id,auth(c).id,version,t).run();if(!r.meta.changes)fail(409,'活动已开始、结束或版本已失效');return c.json({ok:true});
 });
-app.get('/api/admin/settings',async c=>{admin(c);const s=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();return c.json({reminder_minutes:s?.reminder_minutes,webhook_configured:!!s?.webhook_cipher,webhook_masked:s?.webhook_cipher?'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=••••••••':null,webhook_tested:!!s?.webhook_tested,webhook_enabled:!!s?.webhook_enabled,mail_sender_email:s?.mail_sender_email??'',mail_sender_name:s?.mail_sender_name??'难聚三人',mail_subject:s?.mail_subject,mail_body:s?.mail_body,mail_approved_subject:s?.mail_approved_subject??approvedSubject,mail_approved_body:s?.mail_approved_body??approvedBody,mail_provider:s?.mail_provider??'resend',smtp_host:s?.smtp_host??'smtp.exmail.qq.com',smtp_port:s?.smtp_port??465,smtp_security:s?.smtp_security??'tls',smtp_user:s?.smtp_user??'',smtp_configured:smtpConfigured(c.env,s),smtp_password_source:s?.smtp_password_source??'none',mail_configured:mailConfigured(c.env,s),default_from:c.env.MAIL_FROM,mock:MOCK(c.env)})});
+app.get('/api/admin/settings',async c=>{admin(c);const s=await q(c.env,'SELECT * FROM settings WHERE id=1').first<Settings>();return c.json({reminder_minutes:s?.reminder_minutes,mail_sender_email:s?.mail_sender_email??'',mail_sender_name:s?.mail_sender_name??'难聚三人',mail_subject:s?.mail_subject,mail_body:s?.mail_body,mail_approved_subject:s?.mail_approved_subject??approvedSubject,mail_approved_body:s?.mail_approved_body??approvedBody,mail_provider:s?.mail_provider??'resend',smtp_host:s?.smtp_host??'smtp.exmail.qq.com',smtp_port:s?.smtp_port??465,smtp_security:s?.smtp_security??'tls',smtp_user:s?.smtp_user??'',smtp_configured:smtpConfigured(c.env,s),smtp_password_source:s?.smtp_password_source??'none',mail_configured:mailConfigured(c.env,s),default_from:c.env.MAIL_FROM,mock:MOCK(c.env)})});
 app.post('/api/admin/settings',async c=>{admin(c);const b=await body(c),m=integer(b.reminder_minutes,'提醒分钟',1,10080);await c.env.DB.batch([q(c.env,'UPDATE settings SET reminder_minutes=? WHERE id=1',m),audit(c.env,auth(c).id,'reminder_settings',null)]);return c.json({ok:true})});
 app.post('/api/admin/mail',async c=>{
  admin(c);const b=await body(c),sender=b.sender_email?email(b.sender_email):null,name=str(b.sender_name,'发件名称',60),subject=str(b.subject,'邮件主题',200),template=str(b.template,'邮件模板',5000),approvedSub=str(b.approved_subject??approvedSubject,'通过邮件主题',200),approvedText=str(b.approved_template??approvedBody,'通过邮件模板',5000);
@@ -294,25 +306,9 @@ app.post('/api/admin/mail-test',async c=>{
  await audit(c.env,auth(c).id,'mail_test',null,MOCK(c.env)?'本地模拟成功':(cfg?.mail_provider==='smtp'?'SMTP':'Resend API')+' 已接受测试邮件').run();
  return c.json({message:MOCK(c.env)?'本地模拟邮件测试成功':'测试邮件已提交发送，请检查管理员邮箱'});
 });
-app.post('/api/admin/webhook',async c=>{
- admin(c);const b=await body(c),action=b.action;
- if(action==='save'){
- let url:string;try{url=webhookUrl(str(b.webhook,'Webhook',4000))}catch{return fail(400,'仅允许企业微信官方 Webhook URL 或 curl 示例')}
- const cipher=await encrypt(url,c.env.ENCRYPTION_KEY);await c.env.DB.batch([q(c.env,'UPDATE settings SET webhook_cipher=?,webhook_tested=0,webhook_enabled=0 WHERE id=1',cipher),q(c.env,"UPDATE outbox SET state='skipped' WHERE channel='wechat' AND state='pending'"),audit(c.env,auth(c).id,'webhook_saved',null)]);
- }else if(action==='test'){
- await limit(c,'webhook-test:'+auth(c).id,5);
- const s=await q(c.env,'SELECT webhook_cipher FROM settings WHERE id=1').first<Settings>();if(!s?.webhook_cipher)return fail(400,'请先配置 Webhook');
- try{await sendWechat(c.env,await decrypt(s.webhook_cipher,c.env.ENCRYPTION_KEY),'【难聚三人】机器人测试成功');}catch{return fail(503,'测试发送失败，请核查机器人配置')}
- await c.env.DB.batch([q(c.env,'UPDATE settings SET webhook_tested=1 WHERE id=1 AND webhook_cipher=?',s.webhook_cipher),audit(c.env,auth(c).id,'webhook_test',null)]);
- }else if(action==='enable'){
- const r=await q(c.env,'UPDATE settings SET webhook_enabled=1 WHERE id=1 AND webhook_tested=1 AND webhook_cipher IS NOT NULL').run();if(!r.meta.changes)fail(409,'请先测试成功');await audit(c.env,auth(c).id,'webhook_enabled',null).run();
- }else if(action==='disable'||action==='delete'){
- await c.env.DB.batch([q(c.env,action==='delete'?'UPDATE settings SET webhook_enabled=0,webhook_tested=0,webhook_cipher=NULL WHERE id=1':'UPDATE settings SET webhook_enabled=0 WHERE id=1'),q(c.env,"UPDATE outbox SET state='skipped' WHERE channel='wechat' AND state='pending'"),audit(c.env,auth(c).id,'webhook_'+action,null)]);
- }else fail(400,'未知操作');return c.json({ok:true});
-});
 app.get('/api/admin/outbox',async c=>{admin(c);return c.json({jobs:(await q(c.env,'SELECT o.id,o.event_id,o.channel,o.recipient,o.state,o.attempts,o.next_at,o.last_error,e.kind FROM outbox o JOIN events e ON e.id=o.event_id ORDER BY o.id DESC LIMIT 150').all()).results,logs:(await q(c.env,'SELECT * FROM delivery_logs ORDER BY id DESC LIMIT 100').all()).results})});
 app.get('/api/admin/audit',async c=>{admin(c);return c.json({logs:(await q(c.env,"SELECT a.id,a.action,a.target,a.created_at,CASE WHEN a.action IN('mail_test','mail_test_failed') THEN a.detail END AS detail,u.name AS actor FROM audit a LEFT JOIN users u ON u.id=a.actor ORDER BY a.id DESC LIMIT 200").all()).results})});
-app.post('/api/admin/outbox/:id/retry',async c=>{admin(c);const id=Number(c.req.param('id'));if(!Number.isSafeInteger(id))fail(400,'任务编号无效');const r=await q(c.env,"UPDATE outbox SET state='pending',attempts=0,next_at=?,last_error=NULL WHERE id=? AND state='failed' AND (channel='email' OR (SELECT webhook_enabled FROM settings WHERE id=1)=1)",now(),id).run();if(!r.meta.changes)fail(409,'仅可补发失败且渠道已启用的任务');await audit(c.env,auth(c).id,'retry',String(id)).run();return c.json({ok:true})});
+app.post('/api/admin/outbox/:id/retry',async c=>{admin(c);const id=Number(c.req.param('id'));if(!Number.isSafeInteger(id))fail(400,'任务编号无效');const r=await q(c.env,"UPDATE outbox SET state='pending',attempts=0,next_at=?,last_error=NULL WHERE id=? AND state='failed' AND channel='email'",now(),id).run();if(!r.meta.changes)fail(409,'仅可补发失败的邮件任务');await audit(c.env,auth(c).id,'retry',String(id)).run();return c.json({ok:true})});
 app.post('/api/admin/mock-run',async c=>{admin(c);if(!MOCK(c.env))fail(404,'不存在');const b=await body(c);if(b.retryNow===true)await q(c.env,"UPDATE outbox SET next_at=? WHERE state='pending'",now()).run();await housekeeping(b.fail===true?{...c.env,MOCK_FAIL:'true'}:c.env);return c.json({ok:true})});
 app.all('/api/*',c=>c.json({error:'接口不存在'},404));
 app.get('*',c=>c.env.ASSETS.fetch(c.req.raw));

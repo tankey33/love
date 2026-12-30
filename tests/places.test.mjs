@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizePlaces,searchPlaces} from '../worker/places.ts';
+import {mapOptions,locationText} from '../shared/maps.ts';
+test('parse AMap POIs with missing fields, invalid coordinates and duplicates',()=>{
+ const poi={id:'A1',name:'火锅店',pname:'江苏省',cityname:'扬州市',adname:'仪征市',address:'测试路',location:'119.2,32.3'};
+ const places=normalizePlaces({status:'1',pois:[poi,poi,{...poi,id:'BAD',location:'[],12'},{...poi,id:'A2',address:[],adname:[]}]});
+ assert.deepEqual(places,[{id:'A1',name:'火锅店',address:'江苏省扬州市仪征市测试路',lng:119.2,lat:32.3},{id:'A2',name:'火锅店',address:'江苏省扬州市',lng:119.2,lat:32.3}]);
+ assert.deepEqual(normalizePlaces({status:'1',pois:[]}),[]);
+ assert.throws(()=>normalizePlaces({status:'0',infocode:'10001',info:'do not leak'}),/授权/);
+});
+test('server calls fixed HTTPS endpoint and sanitizes upstream errors',async()=>{
+ await searchPlaces('test-key','火锅 &x=1','扬州',async(url,options)=>{
+  assert.equal(url.origin,'https://restapi.amap.com');assert.equal(url.pathname,'/v3/place/text');assert.equal(url.searchParams.get('keywords'),'火锅 &x=1');assert.equal(url.searchParams.get('citylimit'),'true');assert.equal(options.redirect,'error');
+  return Response.json({status:'1',pois:[]})
+ });
+ await assert.rejects(searchPlaces('test-key','饭店','',async()=>{throw Error('test-key')}),e=>!e.message.includes('test-key')&&e.message.includes('无法连接'));
+});
+test('use GCJ-02 pins for AMap and Tencent; fall back to text for old activities',()=>{
+ const a={location:'火锅店',location_address:'仪征市测试路',location_lng:119.2,location_lat:32.3};
+ assert.equal(locationText(a),'火锅店 · 仪征市测试路');
+ assert.match(mapOptions(a)[0].url,/marker\?position=119\.2,32\.3/);
+ assert.match(mapOptions(a)[2].url,/coord:32\.3,119\.2/);
+ assert.match(mapOptions({location:'手动填写'})[0].url,/search\?keyword=/);
+ assert.match(mapOptions(a)[3].url,/maps.apple.com\/\?q=/);
+});

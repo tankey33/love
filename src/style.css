@@ -7,3 +7,17 @@
 .smtp-settings{padding:14px;border:1px solid var(--line);border-radius:10px;background:#f7faf8;min-width:0}.smtp-settings h3{margin-top:0}.smtp-settings p{margin-bottom:0}
 
 .map-links{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.map-links a{display:inline-flex;align-items:center;padding:5px 9px;border:1px solid var(--line);border-radius:8px;color:var(--accent);font-size:12px;text-decoration:none}.map-links a:hover{background:var(--surface-2)}
+
+/* In-form POI picker; results remain in the document flow on narrow screens. */
+.place-picker{min-width:0;display:grid;gap:8px}
+.place-picker label{margin:0}
+.place-search-row{display:flex;gap:8px;align-items:stretch;min-width:0}
+.place-search-row input{flex:1;min-width:0;width:0}
+.place-search-row button{flex-shrink:0;white-space:nowrap}
+.place-results{display:grid;border:1px solid var(--line,#dce4df);border-radius:10px;overflow:hidden;max-height:290px;overflow-y:auto}
+.place-results button{display:grid;gap:3px;text-align:left;white-space:normal;border:none;border-radius:0;padding:12px;background:white;min-width:0}
+.place-results button+button{border-top:1px solid #e5ece8}
+.place-results button:hover,.place-results button:focus-visible{background:#e7f1ea}
+.place-results small,.place-selected small,.place-address{display:block;overflow-wrap:anywhere;color:#687c73;font-weight:400}
+.place-hint,.place-selected{margin:0;font-size:.875rem}
+.place-selected{color:#234b3e}
