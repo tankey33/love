@@ -32,3 +32,18 @@ test('reject redirects without following and reject missing key',async()=>{
  await assert.rejects(searchPlaces('','饭店','扬州',async()=>{throw Error('unexpected request')}),/尚未配置/);
  await assert.rejects(searchPlaces('test-key','饭店','扬州',async()=>Response.json({status:'0',infocode:'10001',info:'secret'})),/10001/);
 });
+
+test('follow one same-host HTTPS redirect while keeping API key on AMap only',async()=>{
+ let calls=0;
+ const result=await searchPlaces('test-key','牛肉汤','扬州',async(url,options)=>{
+  calls++;
+  assert.equal(options.redirect,calls===1?'manual':'error');
+  assert.equal(url.hostname,'restapi.amap.com');
+  assert.equal(url.searchParams.get('key'),'test-key');
+  if(calls===1)return new Response(null,{status:302,headers:{location:'/v3/place/text/'}});
+  assert.equal(url.pathname,'/v3/place/text/');
+  return Response.json({status:'1',pois:[]});
+ });
+ assert.deepEqual(result,[]);
+ assert.equal(calls,2);
+});
