@@ -2,15 +2,23 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#111426"><meta name="description" content="大A研选机台——多维筛选条件、A股个股与ETF研究候选与六维风险关注雷达。玄学仅为趣味彩蛋，不是投资建议。">
-<meta property="og:type" content="website"><meta property="og:url" content="https://astock.itestv.com/"><meta property="og:title" content="大A研选机台 · A股像素研究所"><meta property="og:description" content="A股与ETF筛选、随机研选、像素研究小票。"><meta property="og:image" content="https://astock.itestv.com/assets/icon.png"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="大A研选机台"><meta name="twitter:image" content="https://astock.itestv.com/assets/icon.png"><link rel="canonical" href="https://astock.itestv.com/">
-<title>大A研选机台 · A股像素研究所</title>
+<meta name="theme-color" content="#111426"><meta name="description" content="大A研选机台是免费的像素风 A 股和 ETF 研究工具，支持按价格、类型等条件筛选、随机生成研究候选、查看六维风险关注雷达并保存研究小票。不构成投资建议。">
+<meta property="og:type" content="website"><meta property="og:url" content="https://astock.itestv.com/"><meta property="og:title" content="大A研选机台｜A股随机选股与 ETF 研究筛选工具"><meta property="og:description" content="大A研选机台是免费的像素风 A 股和 ETF 研究工具，支持按价格、类型等条件筛选、随机生成研究候选、查看六维风险关注雷达并保存研究小票。不构成投资建议。"><meta property="og:image" content="https://astock.itestv.com/assets/share-stock-v2.png"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="大A研选机台｜A股随机选股与 ETF 研究筛选工具"><meta name="twitter:image" content="https://astock.itestv.com/assets/share-stock-v2.png"><link rel="canonical" href="https://astock.itestv.com/">
+<title>大A研选机台｜A股随机选股与 ETF 研究筛选工具</title>
 <link rel="icon" href="/favicon.ico?v=20261228" type="image/x-icon" sizes="16x16 32x32 48x48">
 <link rel="icon" href="/assets/favicon-16.png?v=20261228" type="image/png" sizes="16x16">
 <link rel="icon" href="/assets/favicon-32.png?v=20261228" type="image/png" sizes="32x32">
 <link rel="icon" href="/assets/favicon-48.png?v=20261228" type="image/png" sizes="48x48"><link rel="preload" href="assets/pixel.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css?v=ticket-20261228">
-<meta property="og:image:secure_url" content="https://astock.itestv.com/assets/icon.png"><meta property="og:image:type" content="image/png"><link rel="image_src" href="https://astock.itestv.com/assets/icon.png"><link rel="apple-touch-icon" href="https://astock.itestv.com/assets/icon.png"></head>
+<meta property="og:image:secure_url" content="https://astock.itestv.com/assets/share-stock-v2.png"><meta property="og:image:type" content="image/png"><link rel="image_src" href="https://astock.itestv.com/assets/share-stock-v2.png"><link rel="apple-touch-icon" href="/assets/share-stock-v2.png"><meta name="robots" content="index,follow,max-image-preview:large">
+<meta property="og:site_name" content="大A研选机台">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta property="og:image:alt" content="大A研选机台标志">
+<meta name="twitter:description" content="大A研选机台是免费的像素风 A 股和 ETF 研究工具，支持按价格、类型等条件筛选、随机生成研究候选、查看六维风险关注雷达并保存研究小票。不构成投资建议。">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"大A研选机台","url":"https://astock.itestv.com/","description":"大A研选机台是免费的像素风 A 股和 ETF 研究工具，支持按价格、类型等条件筛选、随机生成研究候选、查看六维风险关注雷达并保存研究小票。不构成投资建议。","inLanguage":"zh-CN","applicationCategory":"UtilitiesApplication","operatingSystem":"Web","isAccessibleForFree":true,"image":"https://astock.itestv.com/assets/share-stock-v2.png"}</script>
+</head>
 <body>
 <header class="masthead">
  <div class="shell top"><div class="brand"><img src="https://astock.itestv.com/assets/icon.png" alt="大A研选机台 Logo" width="300" height="300" loading="eager" style="width:44px;height:44px;object-fit:contain;flex:none"><div><div class="brand-title">大A研选机台</div><div class="brand-en">A-SHARE · PIXEL RESEARCH</div></div></div><a class="method-link" href="#method">研究规则</a></div>
@@ -33,7 +41,7 @@
  <div><h3>数据与筛选</h3><p>沪深北代码基准来自 <a href="https://github.com/1nchaos/adata/blob/c1685b43b3fa24d127a8956f14b118c8f53cfe0d/adata/stock/info/cache/all_code.csv" target="_blank" rel="noopener">adata 2026-12-25 快照</a>（Apache-2.0）。历史退市、缺上市日期标的不默认抽取。行业、主线、风险资料缺失时不虚构；价格筛选只覆盖有报价标的。ETF 列表以同步行情源为准。</p><h3>玄学加权</h3><p>自定义吉利数字匹配代码，吉利词匹配简称、行业。只改变随机权重，每次独立抽取，不预测收益。</p></div>
  <div><h3>风险关注图</h3><p>根据近60根日K计算六维行情风险，采用固定阈值归一化，不代表基本面评级。报价及K线来自第三方，可能延迟或暂不可用。</p></div></div></details>
 </main>
-<footer class="shell footer"><div><strong>大A研选机台 V1.5</strong><p>愿你红盘常在，理性常伴。数据仅供研究，不构成投资建议。</p></div><div class="source-links"><a href="https://www.sse.com.cn/assortment/stock/home/" target="_blank" rel="noopener">上交所</a><a href="https://www.szse.cn/market/product/stock/list/index.html" target="_blank" rel="noopener">深交所</a><a href="https://www.cninfo.com.cn/" target="_blank" rel="noopener">巨潮资讯</a></div></footer>
+<footer class="shell footer"><div><strong>大A研选机台 V1.5</strong><p>愿你红盘常在，理性常伴。数据仅供研究，不构成投资建议。</p><p>按条件筛选 A 股和 ETF，随机发现研究对象、查看风险关注维度，保存像素研究小票。</p></div><div class="source-links"><a href="https://www.sse.com.cn/assortment/stock/home/" target="_blank" rel="noopener">上交所</a><a href="https://www.szse.cn/market/product/stock/list/index.html" target="_blank" rel="noopener">深交所</a><a href="https://www.cninfo.com.cn/" target="_blank" rel="noopener">巨潮资讯</a></div></footer>
 <dialog id="trendDialog" class="trend-dialog" aria-labelledby="trendName">
  <div class="trend-heading"><div><span class="code" id="trendCode"></span><h2 id="trendName">股价走势</h2></div><button class="button secondary" id="trendClose" aria-label="关闭走势图">关闭</button></div>
  <div class="trend-controls" role="group" aria-label="走势周期"><button data-period="year" aria-pressed="false">年</button><button data-period="month" aria-pressed="false">月</button><button data-period="day" aria-pressed="true">日</button><button data-period="hour" aria-pressed="false">时</button><span id="trendPeriod">日K</span></div>
