@@ -1,2 +1,7 @@
 User-agent: *
+Allow: /$
+Allow: /icons/
+Allow: /favicon.ico
+Allow: /apple-touch-icon.png
+Allow: /manifest.webmanifest
 Disallow: /

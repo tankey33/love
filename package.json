@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "npm run build && wrangler dev --config wrangler.local.toml --local --port 8787",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/share-icons.mjs",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
     "db:local": "wrangler d1 migrations apply oa-db --config wrangler.local.toml --local",
